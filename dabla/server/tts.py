@@ -200,9 +200,17 @@ def _chatterbox(text, slot, seed):
     if not ref:
         raise RuntimeError("ما أكو عينة صوت " + ("رجالي" if slot == "male" else "نسائي") + " — ارفع عينة من الإعدادات")
     if chatterbox_mode() == "remote":
+        base = os.environ["TTS_URL"].rstrip("/")
+        hk = {"X-Key": os.environ.get("TTS_KEY", "")}
         body = json.dumps({"text": text, "seed": seed, "ref_b64": base64.b64encode(open(ref, "rb").read()).decode()}).encode()
-        return _http(os.environ["TTS_URL"].rstrip("/") + "/tts", body, {"Content-Type": "application/json",
-                     "X-Key": os.environ.get("TTS_KEY", "")}, 600).read()
+        jid = json.load(_http(base + "/tts", body, dict(hk, **{"Content-Type": "application/json"}), 60))["id"]
+        t0 = time.time()
+        while time.time() - t0 < 900:  # مهمة على الخادم البعيد: نسأل كل 3 ثواني
+            time.sleep(3)
+            r = _http(base + "/tts/" + jid, None, hk, 60)
+            if r.status == 200:
+                return r.read()
+        raise RuntimeError("خادم الصوت تأخر أكثر من 15 دقيقة على جملة وحدة")
     import torch, torchaudio as ta  # noqa
     with _lock:
         if _cb["model"] is None:
