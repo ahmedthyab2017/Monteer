@@ -18,7 +18,7 @@ async function api(path, opt = {}) {
 const post = (p, b) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 
 /* ── تبويبات ── */
-function setTab(id) { document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === id)); document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === id)); window.scrollTo({ top: 0, behavior: 'smooth' }); if (id === 'scenes') sendPreview(); if (id === 'export') loadConfig(); }
+function setTab(id) { document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === id)); document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === id)); const v = $(id); window.scrollTo({ top: Math.max(0, v.getBoundingClientRect().top + scrollY - (innerWidth < 760 ? 140 : 150)), behavior: 'smooth' }); if (id === 'scenes') sendPreview(); if (id === 'export') loadConfig(); }
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => setTab(b.dataset.tab));
 $('startNow').onclick = () => { setTab('studio'); $('idea').focus(); };
 
