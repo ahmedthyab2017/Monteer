@@ -242,6 +242,7 @@ def synth_lines(lines, engine, gender, voice_name, workdir, progress=lambda p, m
             out.append({"file": f, "dur": dur, "words": align(text, None, dur), "score": None})
             progress(i + 1, n)
             continue
+        slow = engine == "chatterbox" and chatterbox_mode() == "remote"
         tries = 3 if engine == "chatterbox" else 2
         best = None
         for att in range(tries):
@@ -253,7 +254,8 @@ def synth_lines(lines, engine, gender, voice_name, workdir, progress=lambda p, m
             cand = {"file": tmp, "dur": dur, "words": align(text, words, dur), "score": score}
             if best is None or (score or 0) > (best["score"] or 0):
                 best = cand
-            if score is None or score >= 0.82:
+            # على خادم بطيء نعيد الجملة فقط إذا النطق خربان فعلاً (أقل من 60٪) حتى ما يطول الانتظار
+            if score is None or score >= (0.6 if slow else 0.82):
                 break
         os.replace(best["file"], f)
         best["file"] = f
