@@ -203,11 +203,16 @@ def _chatterbox(text, slot, seed):
         base = os.environ["TTS_URL"].rstrip("/")
         hk = {"X-Key": os.environ.get("TTS_KEY", "")}
         body = json.dumps({"text": text, "seed": seed, "ref_b64": base64.b64encode(open(ref, "rb").read()).decode()}).encode()
-        jid = json.load(_http(base + "/tts", body, dict(hk, **{"Content-Type": "application/json"}), 60))["id"]
+        jid = json.load(_http(base + "/tts", body, dict(hk, **{"Content-Type": "application/json"}), 120))["id"]
         t0 = time.time()
-        while time.time() - t0 < 900:  # مهمة على الخادم البعيد: نسأل كل 3 ثواني
+        while time.time() - t0 < 900:  # مهمة على الخادم البعيد: نسأل كل 3 ثواني، ونتحمّل بطء الرد وقت التوليد
             time.sleep(3)
-            r = _http(base + "/tts/" + jid, None, hk, 60)
+            try:
+                r = _http(base + "/tts/" + jid, None, hk, 60)
+            except urllib.error.HTTPError:
+                raise
+            except Exception:
+                continue
             if r.status == 200:
                 return r.read()
         raise RuntimeError("خادم الصوت تأخر أكثر من 15 دقيقة على جملة وحدة")

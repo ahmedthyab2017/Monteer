@@ -8,7 +8,19 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 
 KEY = os.environ.get("TTS_KEY", "")
-torch.set_num_threads(max(1, os.cpu_count() or 2))
+def _cpus():
+    """عدد الأنوية الفعلي داخل الحاوية (cgroup) — os.cpu_count يرجّع أنوية الخادم كله فيخنق الحاوية."""
+    try:
+        q, p = open("/sys/fs/cgroup/cpu.max").read().split()
+        if q != "max":
+            return max(1, int(int(q) / int(p)))
+    except Exception:
+        pass
+    return min(4, os.cpu_count() or 2)
+
+
+torch.set_num_threads(int(os.environ.get("TORCH_THREADS", 0)) or _cpus())
+torch.set_num_interop_threads(1)
 app = FastAPI()
 _m = {"model": None}
 _lock = threading.Lock()
