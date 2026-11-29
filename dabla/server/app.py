@@ -1,0 +1,203 @@
+"""دَبْلَة · الخادم (FastAPI): السيناريو، الصوت، الإنتاج، الملفات."""
+import json, os, queue, re, shutil, subprocess, threading, time, traceback, uuid
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from . import llm, pipeline, tts
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.environ.get("DABLA_DATA", os.path.join(ROOT, "data"))
+os.environ["DABLA_DATA"] = DATA
+JOBS = os.path.join(DATA, "jobs")
+UPL = os.path.join(DATA, "uploads")
+for d in (JOBS, UPL, os.path.join(DATA, "voices")):
+    os.makedirs(d, exist_ok=True)
+PASSWORD = os.environ.get("DABLA_PASSWORD", "")
+KEEP_DAYS = float(os.environ.get("DABLA_KEEP_DAYS", "3"))
+
+app = FastAPI(title="Dabla")
+
+
+@app.middleware("http")
+async def auth(request: Request, call_next):
+    p = request.url.path
+    if PASSWORD and p.startswith("/api/") and p not in ("/api/ping",):
+        k = request.headers.get("x-key") or request.query_params.get("k")
+        if k != PASSWORD:
+            return JSONResponse({"error": "كلمة السر غير صحيحة"}, status_code=401)
+    return await call_next(request)
+
+
+class Job:
+    def __init__(self, jid):
+        self.id = jid
+        self.dir = os.path.join(JOBS, jid)
+        self.f = os.path.join(self.dir, "job.json")
+
+    def get(self):
+        try:
+            return json.load(open(self.f, encoding="utf-8"))
+        except Exception:
+            return None
+
+    def set(self, **kw):
+        d = self.get() or {"id": self.id}
+        d.update(kw, updated=time.time())
+        tmp = self.f + ".tmp"
+        json.dump(d, open(tmp, "w", encoding="utf-8"), ensure_ascii=False)
+        os.replace(tmp, self.f)
+
+
+Q = queue.Queue()
+
+
+def worker():
+    while True:
+        jid, project, opts = Q.get()
+        job = Job(jid)
+        try:
+            job.set(stage="start", pct=2, msg="بدأ الإنتاج…", started=time.time())
+            pipeline.produce(job, project, opts)
+        except Exception as e:
+            traceback.print_exc()
+            job.set(stage="error", msg=str(e)[:700])
+        finally:
+            for f in os.listdir(job.dir):  # تنظيف الملفات الوسيطة الكبيرة
+                if f.startswith(("vo_", "video.mp4", "sfx.raw")):
+                    try:
+                        os.remove(os.path.join(job.dir, f))
+                    except OSError:
+                        pass
+
+
+def cleaner():
+    while True:
+        cut = time.time() - KEEP_DAYS * 86400
+        for d in os.listdir(JOBS) + []:
+            p = os.path.join(JOBS, d)
+            if os.path.isdir(p) and os.path.getmtime(p) < cut:
+                shutil.rmtree(p, ignore_errors=True)
+        time.sleep(3600)
+
+
+threading.Thread(target=worker, daemon=True).start()
+threading.Thread(target=cleaner, daemon=True).start()
+
+
+@app.get("/api/ping")
+def ping():
+    return {"ok": True, "auth": bool(PASSWORD)}
+
+
+@app.get("/api/config")
+def config():
+    return {"llm": bool(os.environ.get("GROQ_API_KEY")), "llm_cost": "مجاني ضمن حصة Groq المجانية", "engines": tts.engines()}
+
+
+@app.post("/api/script")
+async def script(req: Request):
+    b = await req.json()
+    idea = (b.get("idea") or "").strip()
+    if not idea:
+        raise HTTPException(400, "اكتب الفكرة")
+    return llm.make_script(idea, b.get("kind", "شرح مبسط"), int(b.get("duration", 30)), b.get("voice", "عراقي رجالي"))
+
+
+@app.post("/api/upload")
+async def upload(file: UploadFile = File(...)):
+    if not (file.content_type or "").startswith("image/"):
+        raise HTTPException(400, "الخلفية لازم تكون صورة")
+    uid = uuid.uuid4().hex[:12]
+    raw = os.path.join(UPL, uid + ".src")
+    with open(raw, "wb") as o:
+        shutil.copyfileobj(file.file, o)
+    out = os.path.join(UPL, uid + ".jpg")
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", raw, "-vf", "scale='min(1440,iw)':-2", "-q:v", "3", out])
+    os.remove(raw)
+    if r.returncode:
+        raise HTTPException(400, "ما گدرت أقرا الصورة")
+    return {"id": uid}
+
+
+@app.post("/api/voice-sample")
+async def voice_sample(slot: str = Form(...), consent: str = Form(""), file: UploadFile = File(...)):
+    if slot not in ("male", "female"):
+        raise HTTPException(400, "slot")
+    if consent != "yes":
+        raise HTTPException(400, "لازم تأكيد إن صاحب الصوت موافق")
+    raw = os.path.join(DATA, "voices", slot + ".upload")
+    with open(raw, "wb") as o:
+        shutil.copyfileobj(file.file, o)
+    out = os.path.join(DATA, "voices", slot + ".wav")
+    # 12 ثانية من الكلام الصافي تكفي للاستنساخ
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", raw, "-af", "highpass=f=70,silenceremove=start_periods=1:start_threshold=-40dB",
+                        "-t", "14", "-ac", "1", "-ar", "24000", out])
+    os.remove(raw)
+    if r.returncode:
+        raise HTTPException(400, "ما گدرت أقرا الملف الصوتي")
+    return {"ok": True}
+
+
+@app.post("/api/render")
+async def render(req: Request):
+    b = await req.json()
+    project = b.get("project") or {}
+    lines = [ln for ln in project.get("lines", []) if (ln.get("text") or "").strip()]
+    if not lines:
+        raise HTTPException(400, "ما أكو مشاهد")
+    if len(lines) > 20 or any(len(ln["text"]) > 199 for ln in lines):
+        raise HTTPException(400, "كل جملة لازم أقل من 200 حرف، والحد 20 جملة")
+    bg = project.get("bg")
+    project["bgFile"] = os.path.join(UPL, bg + ".jpg") if bg and re.fullmatch(r"[0-9a-f]{12}", bg) else None
+    opts = b.get("opts") or {}
+    eng = tts.engines()
+    e = opts.get("engine", "groq")
+    if e not in eng or not eng[e]["ok"]:
+        raise HTTPException(400, f"محرك الصوت «{e}» غير جاهز")
+    jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+    job = Job(jid)
+    os.makedirs(job.dir)
+    job.set(stage="queued", pct=0, msg="بالطابور…", created=time.time(), title=project.get("title", ""), caption=project.get("caption", ""))
+    Q.put((jid, project, opts))
+    return {"id": jid}
+
+
+@app.get("/api/jobs")
+def jobs():
+    out = []
+    for d in sorted(os.listdir(JOBS), reverse=True)[:30]:
+        j = Job(d).get()
+        if j:
+            out.append({k: j.get(k) for k in ("id", "stage", "pct", "msg", "title", "duration", "created")})
+    return out
+
+
+@app.get("/api/jobs/{jid}")
+def job(jid: str):
+    if not re.fullmatch(r"[\w-]+", jid):
+        raise HTTPException(404)
+    j = Job(jid).get()
+    if not j:
+        raise HTTPException(404)
+    return j
+
+
+@app.get("/api/jobs/{jid}/{name}")
+def job_file(jid: str, name: str):
+    if not re.fullmatch(r"[\w-]+", jid) or name not in ("final.mp4", "thumb.jpg", "timed.json"):
+        raise HTTPException(404)
+    p = os.path.join(JOBS, jid, name)
+    if not os.path.exists(p):
+        raise HTTPException(404)
+    fn = "dabla-" + jid + ".mp4" if name == "final.mp4" else name
+    return FileResponse(p, filename=fn if name == "final.mp4" else None)
+
+
+@app.delete("/api/jobs/{jid}")
+def job_del(jid: str):
+    if re.fullmatch(r"[\w-]+", jid):
+        shutil.rmtree(os.path.join(JOBS, jid), ignore_errors=True)
+    return {"ok": True}
+
+
+app.mount("/", StaticFiles(directory=os.path.join(ROOT, "web"), html=True), name="web")
