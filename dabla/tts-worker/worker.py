@@ -21,6 +21,12 @@ def model():
     return _m["model"]
 
 
+@app.on_event("startup")
+def warm():
+    # تحميل النموذج بالخلفية أول ما يشتغل الخادم، حتى أول طلب ما ينتظر
+    threading.Thread(target=lambda: (_lock.acquire(), model(), _lock.release()), daemon=True).start()
+
+
 @app.get("/")
 def health():
     return {"ok": True, "loaded": _m["model"] is not None}
