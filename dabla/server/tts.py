@@ -53,10 +53,20 @@ def voice_sample(slot):
     if os.path.exists(p):
         return p
     b64 = os.environ.get(f"VOICE_{slot.upper()}_B64", "")
-    if b64:
+    enc = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "voices", f"{slot}.ogg.enc")
+    data = base64.b64decode(b64) if b64 else None
+    if data is None and os.environ.get("VOICE_KEY") and os.path.exists(enc):
+        # عينة مشفّرة بالمستودع العام؛ المفتاح بمتغير بيئة فقط — بدون المفتاح الملف ما يفيد أحد
+        blob = open(enc, "rb").read()
+        nonce, body = blob[:16], blob[16:]
+        import hashlib
+        k = (os.environ["VOICE_KEY"] + nonce.hex()).encode()
+        stream = b"".join(hashlib.sha256(k + c.to_bytes(8, "big")).digest() for c in range(len(body) // 32 + 1))
+        data = bytes(a ^ b for a, b in zip(body, stream))
+    if data:
         os.makedirs(VOICES_DIR, exist_ok=True)
         raw = os.path.join(VOICES_DIR, f"{slot}.src")
-        open(raw, "wb").write(base64.b64decode(b64))
+        open(raw, "wb").write(data)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", raw, "-ac", "1", "-ar", "24000", p], check=True)
         return p
     return None
@@ -70,13 +80,29 @@ def chatterbox_mode():
     return None
 
 
+def worker_status():
+    """حالة خادم الصوت البعيد: ok / loading / down (تُخزَّن 30 ثانية)."""
+    if chatterbox_mode() != "remote":
+        return None
+    if time.time() - _state.get("w_checked", 0) < 30:
+        return _state.get("w")
+    try:
+        d = json.load(_http(os.environ["TTS_URL"].rstrip("/") + "/", timeout=6))
+        st = "ok" if d.get("loaded") else "loading"
+    except Exception:
+        st = "down"
+    _state.update(w=st, w_checked=time.time())
+    return st
+
+
 def engines():
     g = groq_tts_status()
     cb = chatterbox_mode()
+    ws = worker_status()
     return {
         "groq": {"ok": g == "ok", "status": g, "label": "Orpheus عربي (لهجة خليجية)", "cost": "مجاني ضمن حصة Groq المجانية",
                  "voices": {"male": GROQ_VOICES["male"], "female": GROQ_VOICES["female"]}},
-        "chatterbox": {"ok": bool(cb) and any(voice_sample(s) for s in ("male", "female")), "mode": cb,
+        "chatterbox": {"ok": bool(cb) and ws != "down" and any(voice_sample(s) for s in ("male", "female")), "mode": cb, "worker": ws,
                        "samples": {s: bool(voice_sample(s)) for s in ("male", "female")},
                        "label": "استنساخ صوت (عراقي حقيقي من عينة)", "cost": "مجاني (مفتوح المصدر MIT)"},
         "silent": {"ok": True, "label": "بدون تعليق صوتي", "cost": "مجاني"},
