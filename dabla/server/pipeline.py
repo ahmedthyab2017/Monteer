@@ -169,3 +169,41 @@ def produce(job, project, opts):
     scores = [c["score"] for c in clips if c["score"] is not None]
     job.set(stage="done", pct=100, msg="جاهز ✓", duration=round(total, 1), timings=T,
             voice_quality=round(sum(scores) / len(scores), 2) if scores else None, engine=engine, voice=voice_name if engine == "groq" else gender)
+
+
+def produce_media(job, project, opts):
+    """وضع «من صوت أو فيديو»: بطاقات نصية متحركة على الصوت الأصلي كما هو."""
+    W = job.dir
+    log = os.path.join(W, "log.txt")
+    T = {}
+    rp = {k: project.get(k) for k in ("cards", "end", "theme", "title", "credit", "outro", "outroSub")}
+    rp["page"] = "cards.html"
+    pjf = os.path.join(W, "render.json")
+    json.dump(rp, open(pjf, "w"), ensure_ascii=False)
+    t0 = time.time()
+    job.set(stage="render", pct=5, msg="أرسم البطاقات المتحركة…")
+    video = os.path.join(W, "video.mp4")
+    total = None
+    with open(log, "a", encoding="utf-8") as lg:
+        p = subprocess.Popen(["node", os.path.join(HERE, "render.js"), pjf, video], stdout=subprocess.PIPE, stderr=lg, text=True)
+        for line in p.stdout:
+            lg.write(line)
+            if line.startswith("TOTAL"):
+                total = float(line.split()[1])
+            elif line.startswith("FRAME"):
+                _, i, n = line.split()
+                job.set(pct=5 + int(85 * int(i) / max(1, int(n))), msg=f"البطاقات: {int(int(i) / max(1, int(n)) * 100)}٪")
+        p.wait()
+    if p.returncode or not os.path.exists(video) or not total:
+        raise RuntimeError("فشل رسم البطاقات — شوف السجل")
+    T["render"] = round(time.time() - t0, 1)
+    t0 = time.time()
+    job.set(stage="mix", pct=92, msg="أركّب الصوت الأصلي وأصدّر MP4…")
+    out = os.path.join(W, "final.mp4")
+    fade = max(0, total - 1.2)
+    af = f"[1:a]aresample={SR},highpass=f=60,apad,atrim=0:{total:.3f},afade=t=out:st={fade:.3f}:d=1.2,loudnorm=I=-14:TP=-1.5:LRA=11,aresample={SR}[a]"
+    _run(["ffmpeg", "-v", "error", "-y", "-i", video, "-i", project["audio"], "-filter_complex", af, "-map", "0:v", "-map", "[a]",
+          "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", str(SR), "-movflags", "+faststart", "-t", f"{total:.3f}", out], log)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "3", "-i", out, "-frames:v", "1", "-vf", "scale=360:-2", os.path.join(W, "thumb.jpg")])
+    T["mix"] = round(time.time() - t0, 1)
+    job.set(stage="done", pct=100, msg="جاهز ✓", duration=round(total, 1), timings=T, engine="original")

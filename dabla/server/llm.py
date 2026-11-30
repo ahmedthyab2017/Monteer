@@ -36,12 +36,13 @@ SYS = """أنت كاتب سيناريو محترف لفيديوهات قصيرة
 FALLBACK_MODELS = [MODEL, "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
 
 
-def _groq(messages, temperature=0.6, model=MODEL):
+def _groq(messages, temperature=0.6, model=MODEL, extra=None):
     key = os.environ.get("GROQ_API_KEY", "")
     body = {"model": model, "messages": messages, "response_format": {"type": "json_object"}, "temperature": temperature}
+    body.update(extra or {})
     req = urllib.request.Request("https://api.groq.com/openai/v1/chat/completions", data=json.dumps(body).encode(),
                                  headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "dabla/1.0"})
-    d = json.load(urllib.request.urlopen(req, timeout=90))
+    d = json.load(urllib.request.urlopen(req, timeout=150))
     return json.loads(d["choices"][0]["message"]["content"])
 
 

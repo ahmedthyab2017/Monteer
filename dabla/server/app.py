@@ -3,14 +3,15 @@ import json, os, queue, re, shutil, subprocess, threading, time, traceback, uuid
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from . import llm, pipeline, tts
+from . import llm, media, pipeline, tts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.environ.get("DABLA_DATA", os.path.join(ROOT, "data"))
 os.environ["DABLA_DATA"] = DATA
 JOBS = os.path.join(DATA, "jobs")
 UPL = os.path.join(DATA, "uploads")
-for d in (JOBS, UPL, os.path.join(DATA, "voices")):
+MEDIA = os.path.join(DATA, "media")
+for d in (JOBS, UPL, MEDIA, os.path.join(DATA, "voices")):
     os.makedirs(d, exist_ok=True)
 PASSWORD = os.environ.get("DABLA_PASSWORD", "")
 KEEP_DAYS = float(os.environ.get("DABLA_KEEP_DAYS", "3"))
@@ -57,7 +58,10 @@ def worker():
         job = Job(jid)
         try:
             job.set(stage="start", pct=2, msg="بدأ الإنتاج…", started=time.time())
-            pipeline.produce(job, project, opts)
+            if project.get("mode") == "media":
+                pipeline.produce_media(job, project, opts)
+            else:
+                pipeline.produce(job, project, opts)
         except Exception as e:
             traceback.print_exc()
             job.set(stage="error", msg=str(e)[:700])
@@ -73,8 +77,8 @@ def worker():
 def cleaner():
     while True:
         cut = time.time() - KEEP_DAYS * 86400
-        for d in os.listdir(JOBS) + []:
-            p = os.path.join(JOBS, d)
+        for d in [os.path.join(JOBS, x) for x in os.listdir(JOBS)] + [os.path.join(MEDIA, x) for x in os.listdir(MEDIA)]:
+            p = d
             if os.path.isdir(p) and os.path.getmtime(p) < cut:
                 shutil.rmtree(p, ignore_errors=True)
         time.sleep(3600)
@@ -159,6 +163,98 @@ async def render(req: Request):
     os.makedirs(job.dir)
     job.set(stage="queued", pct=0, msg="بالطابور…", created=time.time(), title=project.get("title", ""), caption=project.get("caption", ""))
     Q.put((jid, project, opts))
+    return {"id": jid}
+
+
+# ── من صوت أو فيديو ─────────────────────────────────────
+def _mstate(mid, **kw):
+    f = os.path.join(MEDIA, mid, "state.json")
+    d = {}
+    try:
+        d = json.load(open(f, encoding="utf-8"))
+    except Exception:
+        pass
+    if kw:
+        d.update(kw, updated=time.time())
+        json.dump(d, open(f + ".tmp", "w", encoding="utf-8"), ensure_ascii=False)
+        os.replace(f + ".tmp", f)
+    return d
+
+
+@app.post("/api/media")
+async def media_upload(file: UploadFile = File(...)):
+    ct = file.content_type or ""
+    if not (ct.startswith("audio/") or ct.startswith("video/") or ct in ("application/octet-stream", "")):
+        raise HTTPException(400, "ارفع ملف صوت أو فيديو")
+    if not tts._key():
+        raise HTTPException(400, "التفريغ يحتاج GROQ_API_KEY")
+    mid = uuid.uuid4().hex[:12]
+    d = os.path.join(MEDIA, mid)
+    os.makedirs(d)
+    src = os.path.join(d, "src")
+    size = 0
+    with open(src, "wb") as o:
+        while True:
+            ch = await file.read(1 << 20)
+            if not ch:
+                break
+            size += len(ch)
+            if size > 300 * (1 << 20):
+                o.close()
+                shutil.rmtree(d, ignore_errors=True)
+                raise HTTPException(400, "الملف أكبر من 300 ميگا")
+            o.write(ch)
+    _mstate(mid, stage="queued", msg="استلمت الملف…", name=file.filename or "")
+
+    def run():
+        try:
+            media.analyze(d, src, lambda **kw: _mstate(mid, **kw))
+        except Exception as e:
+            traceback.print_exc()
+            _mstate(mid, stage="error", msg=str(e)[:400])
+    threading.Thread(target=run, daemon=True).start()
+    return {"id": mid}
+
+
+@app.get("/api/media/{mid}")
+def media_get(mid: str):
+    if not re.fullmatch(r"[0-9a-f]{12}", mid) or not os.path.isdir(os.path.join(MEDIA, mid)):
+        raise HTTPException(404)
+    return _mstate(mid)
+
+
+@app.get("/api/media/{mid}/audio")
+def media_audio(mid: str):
+    p = os.path.join(MEDIA, mid, "asr.mp3")
+    if not re.fullmatch(r"[0-9a-f]{12}", mid) or not os.path.exists(p):
+        raise HTTPException(404)
+    return FileResponse(p, media_type="audio/mpeg")
+
+
+@app.post("/api/render-media")
+async def render_media(req: Request):
+    b = await req.json()
+    mid = str(b.get("media") or "")
+    d = os.path.join(MEDIA, mid)
+    if not re.fullmatch(r"[0-9a-f]{12}", mid) or not os.path.exists(os.path.join(d, "audio.wav")):
+        raise HTTPException(400, "الملف الصوتي انتهت صلاحيته، ارفعه من جديد")
+    st = _mstate(mid)
+    cards = []
+    for c in b.get("cards") or []:
+        lines = [{"text": str(ln.get("text", ""))[:160], "s": float(ln.get("s", 0))} for ln in c.get("lines") or [] if str(ln.get("text", "")).strip()]
+        if lines:
+            cards.append({"label": str(c.get("label", ""))[:40], "kind": c.get("kind") if c.get("kind") in ("quote", "talk", "list") else "talk",
+                          "count": str(c.get("count", ""))[:20], "lines": lines[:6]})
+    if not cards:
+        raise HTTPException(400, "ما أكو بطاقات")
+    project = {"mode": "media", "audio": os.path.join(d, "audio.wav"), "cards": cards, "end": float(b.get("end") or st.get("end") or 0),
+               "theme": b.get("theme") if b.get("theme") in media.THEMES else "dabla", "title": str(b.get("title", ""))[:80],
+               "credit": str(b.get("credit", ""))[:80], "outro": str(b.get("outro", ""))[:60], "outroSub": str(b.get("outroSub", ""))[:60]}
+    jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+    job = Job(jid)
+    os.makedirs(job.dir)
+    job.set(stage="queued", pct=0, msg="بالطابور…", created=time.time(), title=project["title"] or "من تسجيل", caption=str(b.get("caption", "")))
+    Q.put((jid, project, {}))
     return {"id": jid}
 
 

@@ -10,7 +10,7 @@ const CH=process.env.CHROME_PATH||['/usr/bin/chromium','/usr/bin/google-chrome',
   const b=await puppeteer.launch({executablePath:CH,headless:'new',args:['--no-sandbox','--disable-dev-shm-usage','--allow-file-access-from-files','--force-color-profile=srgb','--font-render-hinting=none']});
   const p=await b.newPage();await p.setViewport({width:1080,height:1920});
   p.on('pageerror',e=>console.error('PAGEERR',e.message));p.on('console',m=>{if(m.type()==='error')console.error('[page]',m.text());});
-  await p.goto('file://'+path.resolve(__dirname,'..','web','scene.html'));await p.evaluate(()=>window.ready());
+  await p.goto('file://'+path.resolve(__dirname,'..','web',pj.page||'scene.html'));await p.evaluate(()=>window.ready());
   const total=await p.evaluate(pj=>window.setProject(pj),pj);
   if(out==='stills'){for(const t of ts){const d=await p.evaluate(t=>{draw(t);return shot(.85);},Number(t));fs.writeFileSync(path.join(path.dirname(pjPath),'st_'+t+'.jpg'),Buffer.from(d.split(',')[1],'base64'));}await b.close();return;}
   const N=Math.round(total*30);console.log('TOTAL',total.toFixed(2),'FRAMES',N);

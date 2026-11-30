@@ -17,15 +17,16 @@
 video.res{width:100%;max-height:620px;border-radius:16px;background:#000}
 .hint{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.7}
 @media(max-width:760px){.frame{max-width:390px;margin:auto;max-height:560px}}
+#media,#media .panel,#mCards{min-width:0;max-width:100%}#mCards .scene{display:block;min-width:0}#mCards .row{flex-wrap:wrap}#mCards .row>*{min-width:0;flex:1 1 40%}#mCards .row>.num{flex:0 0 30px}#mCards .row>small{flex:0 0 auto}#mCards textarea,#mCards input,#mCards select{max-width:100%;min-width:0}#media .two-col>*{min-width:0}
 </style>
 </head>
 <body>
 <div id="login"><div class="panel"><h2>دخول دَبْلَة</h2><p class="muted">النسخة التجريبية محمية بكلمة سر.</p><div class="field"><input id="pw" type="password" placeholder="كلمة السر" autocomplete="current-password"></div><button id="loginBtn" style="width:100%">دخول</button><div class="status" id="loginErr" style="color:var(--red)"></div></div></div>
 <main class="app">
 <header class="top"><div class="brand"><div class="logo">د</div><div><strong>دَبْلَة</strong><small>DABLA · FULL VISUAL STUDIO</small></div></div><div class="top-actions"><span class="tag">فكرة ← فيديو MP4</span><button class="secondary" id="newProject">＋ مشروع جديد</button></div></header>
-<section class="hero"><div class="eyebrow">فكرتك تدخل… وفيديو قصتك يطلع</div><h1>جملة واحدة.<br>تدخل، وفيديو شرح جاهز يخرج.</h1><p>اكتب الفكرة: دَبْلَة يكتب السيناريو، يختار مشهداً متحركاً لكل جملة، يولّد التعليق الصوتي، ويركّب الكابشن والمؤثرات بفيديو MP4 عمودي جاهز للريلز وتيك توك وشورتس.</p><div class="hero-actions"><button id="startNow">ابدأ بفكرة جديدة ←</button><button class="secondary" data-tab="export">الإنتاج والتصدير</button></div></section>
+<section class="hero"><div class="eyebrow">فكرتك تدخل… وفيديو قصتك يطلع</div><h1>جملة واحدة.<br>تدخل، وفيديو شرح جاهز يخرج.</h1><p>اكتب الفكرة: دَبْلَة يكتب السيناريو، يختار مشهداً متحركاً لكل جملة، يولّد التعليق الصوتي، ويركّب الكابشن والمؤثرات بفيديو MP4 عمودي جاهز للريلز وتيك توك وشورتس.</p><div class="hero-actions"><button id="startNow">ابدأ بفكرة جديدة ←</button><button class="secondary" data-tab="media">🎙 حوّل تسجيلاً إلى أنميشن</button></div></section>
 <section class="stats"><div class="stat"><b id="statScenes">0</b><span>مشاهد في المشروع</span></div><div class="stat"><b id="statWords">0</b><span>كلمات السيناريو</span></div><div class="stat"><b id="statDuration">0:00</b><span>المدة التقديرية</span></div><div class="stat"><b id="statTasks">0%</b><span>إنجاز خطة الإنتاج</span></div></section>
-<nav class="tabs" id="tabs"><button class="tab active" data-tab="studio">الاستوديو</button><button class="tab" data-tab="scenes">المشاهد</button><button class="tab" data-tab="export">الإنتاج والتصدير</button><button class="tab" data-tab="planner">خطة الإنتاج</button></nav>
+<nav class="tabs" id="tabs"><button class="tab active" data-tab="studio">الاستوديو</button><button class="tab" data-tab="scenes">المشاهد</button><button class="tab" data-tab="export">الإنتاج والتصدير</button><button class="tab" data-tab="media">من صوت أو فيديو ✦</button><button class="tab" data-tab="planner">خطة الإنتاج</button></nav>
 
 <section class="view active" id="studio">
 <div class="two-col">
@@ -70,12 +71,33 @@ video.res{width:100%;max-height:620px;border-radius:16px;background:#000}
 <div class="panel"><h3>المعاينة العمودية</h3><iframe class="frame" id="exportPreview" src="scene.html?preview" title="معاينة الفيديو"></iframe><hr class="divider"><h3>فيديوهاتك الأخيرة</h3><div id="jobList" style="display:grid;gap:6px"></div></div></div>
 </section>
 
+<section class="view" id="media">
+<div class="two-col"><div class="panel"><h2>من صوت أو فيديو ← أنميشن</h2><p class="muted">ارفع تسجيلاً صوتياً أو مقطع فيديو (حتى 6 دقائق). دَبْلَة يفرّغ الكلام بتوقيت كل كلمة، يصحّحه ويقسّمه لبطاقات، ثم يرسم أنميشن بكتابة واضحة على <b>نفس الصوت الأصلي</b>.</p>
+<label class="upload">＋ اختر ملف صوت أو فيديو<input id="mFile" type="file" accept="audio/*,video/*"></label>
+<div class="progress"><i id="mProg"></i></div><div class="status" id="mStatus"></div>
+<audio id="mAudio" controls style="width:100%;display:none;margin:8px 0"></audio>
+<div id="mEdit" style="display:none">
+<div class="notice">التفريغ والتصحيح آليّان. راجع كل بطاقة قبل الإنتاج، خصوصاً الآيات والأذكار والأسماء. البطاقات المعلّمة ⚠ نصها خام من التفريغ.</div>
+<hr class="divider">
+<div class="field"><label>الطابع البصري</label><div class="choices" id="mTheme"><button class="choice" data-value="islamic">إسلامي</button><button class="choice" data-value="medical">طبي</button><button class="choice" data-value="edu">تعليمي</button><button class="choice" data-value="dabla">دَبْلَة الداكن</button></div></div>
+<div class="grid2"><div class="field"><label>العنوان</label><input id="mTitle" maxlength="80"></div><div class="field"><label>نسبة الصوت (يظهر أسفل الفيديو)</label><input id="mCredit" maxlength="80" placeholder="مثلاً: الصوت: الشيخ فلان"></div>
+<div class="field"><label>بطاقة الختام</label><input id="mOutro" maxlength="60" placeholder="اتركه فارغاً لاستخدام العنوان"></div><div class="field"><label>سطر تحت الختام</label><input id="mOutroSub" maxlength="60"></div></div>
+<h3>البطاقات</h3><p class="hint">كل سطر بالنص يظهر وحده بوقته. «عنصر — ٣ مرات» بنوع «قائمة» يطلع العدد على اليسار.</p>
+<div id="mCards" style="display:grid;gap:10px"></div>
+<hr class="divider"><button id="mRender" style="width:100%">إنتاج الأنميشن MP4 ✦</button><div class="progress"><i id="mRProg"></i></div><div class="status" id="mRStatus"></div>
+<div id="mResult" style="display:none"><video class="res" id="mVideo" controls playsinline></video><div class="actions"><a id="mDl" download><button style="width:100%">⬇ تنزيل MP4</button></a></div>
+<div class="field" style="margin-top:12px"><label>كابشن المنشور</label><textarea id="mCap" style="min-height:90px"></textarea></div><button class="secondary" id="mCopy" style="width:100%">نسخ الكابشن</button></div>
+</div></div>
+<div class="panel" style="position:sticky;top:120px"><h3>المعاينة</h3><iframe class="frame" id="mPreview" src="cards.html?preview" title="معاينة البطاقات"></iframe><p class="hint">اضغط «معاينة» على أي بطاقة حتى تشوفها وتسمع صوتها.</p></div></div>
+</section>
+
 <section class="view" id="planner">
 <div class="panel"><h2>خطة إنتاج المحتوى — 4 أسابيع</h2><p class="muted">أهداف أسبوعية ومهام محددة ومتابعة الإنجاز. تحفظ على هذا الجهاز.</p><div class="stats"><div class="stat"><b>3–4</b><span>ريلز كل أسبوع</span></div><div class="stat"><b>4</b><span>أسابيع عمل</span></div><div class="stat"><b id="planDone">0/16</b><span>المهام المنجزة</span></div><div class="stat"><b>MP4</b><span>تصدير جاهز للنشر</span></div></div><div class="progress"><i id="planProgress"></i></div><div class="week-grid" id="weekGrid"></div></div>
 </section>
 <footer class="footer">دَبْلَة — استوديو صناعة القصص بالفيديو · دار الإبداع للحلول البرمجية</footer>
 </main>
-<nav class="bottom-bar"><button class="active" data-tab="studio">✦ الفكرة</button><button data-tab="scenes">▤ المشاهد</button><button data-tab="export">▶ الإنتاج</button><button data-tab="planner">☷ الخطة</button></nav>
+<nav class="bottom-bar"><button class="active" data-tab="studio">✦ الفكرة</button><button data-tab="scenes">▤ المشاهد</button><button data-tab="export">▶ الإنتاج</button><button data-tab="media">🎙 تسجيل</button><button data-tab="planner">☷ الخطة</button></nav>
 <script src="app.js"></script>
+<script src="media.js"></script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 </body></html>
