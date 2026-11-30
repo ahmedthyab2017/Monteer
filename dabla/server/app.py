@@ -55,23 +55,29 @@ Q = queue.Queue()
 def worker():
     while True:
         jid, project, opts = Q.get()
-        job = Job(jid)
         try:
-            job.set(stage="start", pct=2, msg="بدأ الإنتاج…", started=time.time())
-            if project.get("mode") == "media":
-                pipeline.produce_media(job, project, opts)
-            else:
-                pipeline.produce(job, project, opts)
-        except Exception as e:
+            job = Job(jid)
+            if not os.path.isdir(job.dir):  # انحذف قبل ما يبدأ
+                continue
+            try:
+                job.set(stage="start", pct=2, msg="بدأ الإنتاج…", started=time.time())
+                if project.get("mode") == "media":
+                    pipeline.produce_media(job, project, opts)
+                else:
+                    pipeline.produce(job, project, opts)
+            except Exception as e:
+                traceback.print_exc()
+                if os.path.isdir(job.dir):
+                    job.set(stage="error", msg=str(e)[:700])
+            finally:
+                for f in (os.listdir(job.dir) if os.path.isdir(job.dir) else []):  # تنظيف الملفات الوسيطة الكبيرة
+                    if f.startswith(("vo_", "video.mp4", "sfx.raw")):
+                        try:
+                            os.remove(os.path.join(job.dir, f))
+                        except OSError:
+                            pass
+        except Exception:  # العامل ما لازم يموت أبداً
             traceback.print_exc()
-            job.set(stage="error", msg=str(e)[:700])
-        finally:
-            for f in os.listdir(job.dir):  # تنظيف الملفات الوسيطة الكبيرة
-                if f.startswith(("vo_", "video.mp4", "sfx.raw")):
-                    try:
-                        os.remove(os.path.join(job.dir, f))
-                    except OSError:
-                        pass
 
 
 def cleaner():
