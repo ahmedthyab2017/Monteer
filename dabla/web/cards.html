@@ -9,6 +9,7 @@
 html,body{margin:0;background:#000;overflow:hidden}canvas{display:block;width:100%;height:auto}
 </style></head><body>
 <canvas id="cv" width="1080" height="1920"></canvas>
+<script src="vis.js"></script>
 <script>
 const W=1080,H=1920,X=document.getElementById('cv').getContext('2d');
 const THEMES={
@@ -37,8 +38,8 @@ function wrap(s,font,maxw){X.font=font;const ws=s.split(' ');const tot=X.measure
   const k=Math.ceil(tot/maxw),target=tot/k,out=[];let cur='';
   for(const w of ws){const tr=cur?cur+' '+w:w,wt=X.measureText(tr).width;if(cur&&(wt>maxw||(out.length<k-1&&wt>target*1.08))){out.push(cur);cur=w;}else cur=tr;}
   if(cur)out.push(cur);return out;}
-function layout(c){if(c.L)return c.L;const q=c.kind==='quote',fam=q?TH.qf:'T',wt=fam==='A'?700:900;let fs=q?(fam==='A'?78:68):68,rows,lh;
-  for(;fs>=44;fs-=2){const font=`${wt} ${fs}px ${fam}`;rows=[];c.lines.forEach((ln,li)=>wrap(ln.text,font,840).forEach(r=>rows.push({s:r,li})));lh=fs*(fam==='A'?1.75:1.5);if(rows.length*lh<=900)break;}
+function layout(c){if(c.L)return c.L;const VH=c.vis&&c.vis.length?470:900;const q=c.kind==='quote',fam=q?TH.qf:'T',wt=fam==='A'?700:900;let fs=q?(fam==='A'?78:68):68,rows,lh;
+  for(;fs>=44;fs-=2){const font=`${wt} ${fs}px ${fam}`;rows=[];c.lines.forEach((ln,li)=>wrap(ln.text,font,840).forEach(r=>rows.push({s:r,li})));lh=fs*(fam==='A'?1.75:1.5);if(rows.length*lh<=VH)break;}
   c.L={rows,lh,font:`${wt} ${fs}px ${fam}`,q};return c.L;}
 function frame(x,y,w,h){rr(x,y,w,h,46);X.fillStyle=TH.panel;X.fill();X.strokeStyle=TH.acc;X.globalAlpha*=.8;X.lineWidth=4;X.stroke();X.globalAlpha/=.8;
   rr(x+16,y+16,w-32,h-32,34);X.save();X.globalAlpha*=.3;X.strokeStyle=TH.acc;X.lineWidth=2;X.stroke();X.restore();
@@ -46,8 +47,9 @@ function frame(x,y,w,h){rr(x,y,w,h,46);X.fillStyle=TH.panel;X.fill();X.strokeSty
 function heading(s,y){txt(s,W/2,y,'900 54px T',TH.acc);X.save();X.globalAlpha*=.8;X.fillStyle=TH.acc;X.fillRect(W/2-170,y+45,120,4);X.fillRect(W/2+50,y+45,120,4);
   if(TH.pat==='star'){star8(W/2,y+47,12);X.fill();}else{X.beginPath();X.arc(W/2,y+47,8,0,7);X.fill();}X.restore();}
 function card(c,t){const inK=eo(prog(t,c.s,.5)),outK=1-prog(t,c.e-.3,.3);const a=Math.min(inK,outK);if(a<=0)return;
-  X.save();X.globalAlpha=a;X.translate(0,(1-inK)*40);const CYc=930;
-  if(c.kind==='list'){const n=c.lines.length,rh=Math.min(170,760/n),bh=rh*n+120,top=CYc-bh/2;if(c.label)heading(c.label,top-90);frame(80,top,920,bh);
+  X.save();X.globalAlpha=a;X.translate(0,(1-inK)*40);const HV=c.vis&&c.vis.length;const CYc=HV?1350:930;
+  if(HV){X.save();X.translate(0,-(1-inK)*40);DablaVis.draw(X,c,t,a,{acc:TH.acc});X.restore();}
+  if(c.kind==='list'){const n=c.lines.length,rh=Math.min(170,(HV?440:760)/n),bh=rh*n+120,top=CYc-bh/2;if(c.label)heading(c.label,HV?300:top-90);frame(80,top,920,bh);
     c.lines.forEach((ln,j)=>{const k=prog(t,ln.s-.15,.5);if(k<=0)return;const y=top+60+rh*(j+.5);X.save();X.globalAlpha*=eo(k);X.translate((1-eo(k))*-40,0);
       X.fillStyle='rgba(255,255,255,.07)';rr(130,y-rh*.38,820,rh*.76,28);X.fill();
       X.fillStyle=TH.acc;X.beginPath();X.arc(880,y,32,0,7);X.fill();X.strokeStyle=TH.dark;X.lineWidth=8;X.lineCap='round';X.beginPath();X.moveTo(865,y);X.lineTo(877,y+12);X.lineTo(897,y-11);X.stroke();
@@ -55,7 +57,7 @@ function card(c,t){const inK=eo(prog(t,c.s,.5)),outK=1-prog(t,c.e-.3,.3);const a
       X.save();X.translate(825,y+4);X.scale(fw,fw);txt(nm,0,0,`700 56px ${TH.qf}`,TH.txt,'right');X.restore();if(cnt)txt(cnt,170,y+4,'900 42px T',TH.acc,'left');X.restore();});
     X.restore();return;}
   const L=layout(c),n=L.rows.length,bh=n*L.lh+150,top=CYc-bh/2;
-  const lab=c.label||(c===CARDS[0]?PJ.title:'');if(lab)heading(lab,Math.min(430,top-80));
+  const lab=c.label||(c===CARDS[0]?PJ.title:'');if(lab)heading(lab,HV?300:Math.min(430,top-80));
   if(L.q)frame(70,top,940,bh);
   const nl=c.lines.length;
   L.rows.forEach((r,j)=>{const k=prog(t,c.lines[r.li].s-.12,.5);if(k<=0)return;const y=top+75+L.lh*(j+.5);X.save();X.globalAlpha*=eo(k);X.translate(0,(1-eo(k))*18);
@@ -74,8 +76,9 @@ window.setProject=pj=>{PJ=pj;TH=THEMES[pj.theme]||THEMES.dabla;
   CARDS.sort((a,b)=>a.lines[0].s-b.lines[0].s);
   const lastS=CARDS.length?CARDS[CARDS.length-1].lines.slice(-1)[0].s:0;END=Math.max(+pj.end||0,lastS+2);
   CARDS.forEach((c,i)=>{c.s=Math.max(0,c.lines[0].s-.25);c.e=CARDS[i+1]?Math.max(c.s+.6,CARDS[i+1].lines[0].s-.25):END;});
+  if(pj.visuals!==false&&window.DablaVis)DablaVis.plan(CARDS,pj.words||null);else CARDS.forEach(c=>{c.vis=[];c.ocean=false;});
   const hasOut=!!(pj.outro||pj.title);TOTAL=END+(hasOut?2.2:.8);window.TOTAL=TOTAL;return TOTAL;};
-window.draw=t=>{X.clearRect(0,0,W,H);bg(t);CARDS.forEach(c=>card(c,t));if(t<END)footer(t);if(PJ.outro||PJ.title)outro(t);};
+window.draw=t=>{X.clearRect(0,0,W,H);bg(t);let oa=0,oi=0;CARDS.forEach((c,i)=>{if(c.ocean){const v=Math.min(eo(prog(t,c.s-.3,.8)),1-prog(t,c.e-.1,.6));if(v>oa){oa=v;oi=i;}}});if(oa>0)DablaVis.under(X,t,oa,W,H,oi);CARDS.forEach(c=>card(c,t));if(t<END)footer(t);if(PJ.outro||PJ.title)outro(t);};
 window.ready=()=>document.fonts.ready.then(()=>Promise.all([...document.fonts].map(f=>f.load().catch(()=>{}))));
 window.shot=q=>document.getElementById('cv').toDataURL('image/jpeg',q);
 if(location.search.includes('preview')){let pt=0;

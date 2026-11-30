@@ -287,7 +287,7 @@ def analyze(d, src, set_state):
     set_state(stage="plan", msg="أقسّم الكلام لبطاقات وأصحّح النص…")
     p = plan(words, segs, lambda k, n: set_state(msg=f"أصحّح النص وأقسّمه لبطاقات… ({k}/{n})"))
     end = min(dur, (words[-1]["e"] + 0.6) if words else dur)
-    set_state(stage="ready", msg="جاهز للمراجعة", plan=p, end=round(end, 2), secs=round(time.time() - t0, 1))
+    set_state(stage="ready", msg="جاهز للمراجعة", plan=p, words=[{"w": w["w"], "s": w["s"]} for w in words], end=round(end, 2), secs=round(time.time() - t0, 1))
     try:
         os.remove(src)
     except OSError:

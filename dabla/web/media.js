@@ -10,7 +10,7 @@
   try { Object.assign(M, JSON.parse(localStorage.getItem(KEYM) || '{}')); } catch (e) { }
 
   function project() {
-    return { cards: M.cards, end: M.end, theme: M.theme, title: M.title, credit: M.credit, outro: M.outro, outroSub: M.outroSub };
+    return { cards: M.cards, end: M.end, theme: M.theme, title: M.title, credit: M.credit, outro: M.outro, outroSub: M.outroSub, words: M.words || [], visuals: M.visuals !== false };
   }
   function preview(t) {
     const f = $('mPreview'); if (!f.contentWindow) return;
@@ -78,7 +78,7 @@
     $('mTitle').value = M.title || ''; $('mCredit').value = M.credit || ''; $('mOutro').value = M.outro || ''; $('mOutroSub').value = M.outroSub || '';
     $('mCap').value = M.caption || '';
     const a = $('mAudio'); a.src = '/api/media/' + M.id + '/audio?k=' + encodeURIComponent(localStorage.getItem('dabla_key') || ''); a.style.display = '';
-    themeChips(); renderCards(); setTimeout(() => preview(M.cards[0].lines[M.cards[0].lines.length - 1].s + 1), 400);
+    $('mVis').checked = M.visuals !== false; themeChips(); renderCards(); setTimeout(() => preview(M.cards[0].lines[M.cards[0].lines.length - 1].s + 1), 400);
   }
 
   async function api(path, opt = {}) {
@@ -112,7 +112,7 @@
       say('mStatus', (s.msg || '') + (s.duration ? ' · المدة ' + fmt(s.duration) : ''), s.stage === 'error');
       if (s.stage === 'ready') {
         const p = s.plan || {};
-        Object.assign(M, { end: s.end, theme: p.theme || 'dabla', title: p.title || '', caption: p.caption || '', cards: p.cards || [] }); save();
+        Object.assign(M, { end: s.end, theme: p.theme || 'dabla', title: p.title || '', caption: p.caption || '', cards: p.cards || [], words: s.words || [], visuals: true }); save();
         say('mStatus', '✓ جاهز للمراجعة · ' + M.cards.length + ' بطاقة' + (p.source === 'llm' ? '' : ' · ⚠ بدون تصحيح آلي، راجع النص'), p.source !== 'llm');
         showEditor(); return;
       }
@@ -127,7 +127,7 @@
     if (!cards.length) { say('mRStatus', 'ما أكو بطاقات.', 1); return; }
     $('mRender').disabled = true; $('mResult').style.display = 'none';
     try {
-      const j = await api('/render-media', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ media: M.id, cards, end: M.end, theme: M.theme, title: M.title, credit: M.credit, outro: M.outro, outroSub: M.outroSub, caption: $('mCap').value }) });
+      const j = await api('/render-media', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ media: M.id, cards, end: M.end, theme: M.theme, title: M.title, credit: M.credit, outro: M.outro, outroSub: M.outroSub, caption: $('mCap').value, visuals: M.visuals !== false }) });
       M.job = j.id; save(); pollRender();
     } catch (e) { say('mRStatus', 'ما بدأ الإنتاج: ' + e.message, 1); $('mRender').disabled = false; }
   };
@@ -145,6 +145,7 @@
       pollR = setTimeout(pollRender, 2500);
     }).catch(() => { pollR = setTimeout(pollRender, 5000); });
   }
+  $('mVis').onchange = () => { M.visuals = $('mVis').checked; save(); const c = M.cards[1] || M.cards[0]; if (c) preview(c.lines[c.lines.length - 1].s + 1); };
   $('mCopy').onclick = () => navigator.clipboard.writeText($('mCap').value).then(() => say('mRStatus', '✓ نُسخ الكابشن'));
   $('mCap').oninput = () => { M.caption = $('mCap').value; save(); };
 

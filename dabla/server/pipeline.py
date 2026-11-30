@@ -176,7 +176,7 @@ def produce_media(job, project, opts):
     W = job.dir
     log = os.path.join(W, "log.txt")
     T = {}
-    rp = {k: project.get(k) for k in ("cards", "end", "theme", "title", "credit", "outro", "outroSub")}
+    rp = {k: project.get(k) for k in ("cards", "end", "theme", "title", "credit", "outro", "outroSub", "visuals", "words")}
     rp["page"] = "cards.html"
     pjf = os.path.join(W, "render.json")
     json.dump(rp, open(pjf, "w"), ensure_ascii=False)

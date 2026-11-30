@@ -249,7 +249,12 @@ async def render_media(req: Request):
         raise HTTPException(400, "ما أكو بطاقات")
     project = {"mode": "media", "audio": os.path.join(d, "audio.wav"), "cards": cards, "end": float(b.get("end") or st.get("end") or 0),
                "theme": b.get("theme") if b.get("theme") in media.THEMES else "dabla", "title": str(b.get("title", ""))[:80],
-               "credit": str(b.get("credit", ""))[:80], "outro": str(b.get("outro", ""))[:60], "outroSub": str(b.get("outroSub", ""))[:60]}
+               "credit": str(b.get("credit", ""))[:80], "outro": str(b.get("outro", ""))[:60], "outroSub": str(b.get("outroSub", ""))[:60],
+               "visuals": b.get("visuals", True) is not False, "words": []}
+    try:
+        project["words"] = [{"w": w["w"], "s": w["s"]} for w in json.load(open(os.path.join(d, "asr.json"), encoding="utf-8"))["words"]]
+    except Exception:
+        pass
     jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
     job = Job(jid)
     os.makedirs(job.dir)
