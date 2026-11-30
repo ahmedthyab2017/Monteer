@@ -41,6 +41,9 @@ function plan(cards, words) {
     c.vis = vv.slice(0, 3);
     c.ocean = hits.some(h => OCEAN.has(h.key));
   });
+  // الرسوم اللي ظهرت بآخر ثانيتين من بطاقة قصيرة تكمل بالبطاقة اللي بعدها حتى تنشاف
+  cards.forEach((c, i) => { const pv = cards[i - 1]; if (!pv) return;
+    pv.vis.filter(v => !v.carry && pv.e - v.at < 2.5).reverse().forEach(v => { if (c.vis.length < 4 && !c.vis.some(x => x.key === v.key)) c.vis.unshift({ key: v.key, at: c.s - 1, carry: true }); }); });
   // استمرارية: بطاقة بين بطاقتين بحريتين تبقى بحرية
   cards.forEach((c, i) => { if (!c.ocean && cards[i - 1] && cards[i - 1].ocean && cards[i + 1] && cards[i + 1].ocean) c.ocean = true; });
 }
@@ -170,7 +173,7 @@ function under(ctx, t, k, W, H, idx) {
   T = t; for (const [x, h, c, p] of [[70, 260, '#2E7D32', 0], [150, 180, '#43A047', 1], [960, 280, '#2E7D32', 2], [1020, 170, '#43A047', 3]]) weed(x, 1800, h, c, p, 14);
   // كائن عابر بالخلفية (قرش بالتناوب مع سرب سمك)
   const span = 14, p = ((t + idx * 5) % span) / span, x = -300 + p * (W + 600);
-  X.save(); X.globalAlpha *= .35; X.translate(idx % 2 ? W - x : x, 1180 + Math.sin(t * .7) * 30); X.scale(idx % 2 ? -.7 : .7, .7); if (idx % 2) VIS.shark(); else VIS.fish(); X.restore();
+  X.save(); X.globalAlpha *= .55; X.translate(idx % 2 ? W - x : x, 1180 + Math.sin(t * .7) * 30); X.scale(idx % 2 ? -.7 : .7, .7); if (idx % 2) VIS.shark(); else VIS.fish(); X.restore();
   X.restore();
 }
 
@@ -178,7 +181,7 @@ function under(ctx, t, k, W, H, idx) {
 function draw(ctx, c, t, a, theme) {
   X = ctx; T = t; Object.assign(A, theme || {});
   const n = c.vis.length; if (!n) return;
-  const S = { 1: [[540, 720, 1.5]], 2: [[290, 720, 1.1], [790, 720, 1.1]], 3: [[540, 580, .95], [280, 880, .85], [800, 880, .85]] }[n];
+  const S = { 1: [[540, 720, 1.5]], 2: [[290, 720, 1.1], [790, 720, 1.1]], 3: [[540, 580, .95], [280, 880, .85], [800, 880, .85]], 4: [[290, 600, .8], [790, 600, .8], [290, 900, .8], [790, 900, .8]] }[n];
   c.vis.forEach((v, j) => {
     const k = cl((t - v.at + .1) / .6); if (k <= 0) return; const [x0, y0, s] = S[j];
     let x = x0; if (SWIM.has(v.key) && n === 1) x = x0 + Math.sin(t * .5) * 120;
