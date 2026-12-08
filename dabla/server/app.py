@@ -22,6 +22,8 @@ app = FastAPI(title="Dabla")
 @app.middleware("http")
 async def auth(request: Request, call_next):
     p = request.url.path
+    if p.startswith("/dabla/"):        # مركّبة داخل مونتير على /dabla
+        p = p[len("/dabla"):]
     if PASSWORD and p.startswith("/api/") and p not in ("/api/ping",):
         k = request.headers.get("x-key") or request.query_params.get("k")
         if k != PASSWORD:

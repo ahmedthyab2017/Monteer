@@ -1,7 +1,7 @@
 /* دَبْلَة · منطق الواجهة — يتكلم ويّا الخادم (/api) ويحفظ المشروع محلياً */
 const $ = id => document.getElementById(id);
 const LS = { key: 'dabla_key', pj: 'dabla_project_v3', checks: 'dabla_checks', jobs: 'dabla_jobs' };
-let KEY = localStorage.getItem(LS.key) || '';
+let KEY = localStorage.getItem(LS.key) || localStorage.getItem('mk') || '';   // نفس كلمة مرور مونتير
 let CFG = null, active = 0, previewReady = false, pollT = null;
 let PJ = { idea: '', kind: 'شرح مبسط', platform: 'Instagram Reels', duration: 30, style: 'رسوم توضيحية', voice: 'عراقي رجالي', title: '', caption: '', lines: [], bg: null, bgName: '' };
 const TYPES = { hook: 'افتتاحية', fact: 'معلومة', icons: 'أيقونات', number: 'رقم', compare: 'مقارنة', list: 'صح/خطأ', steps: 'خطوات', warning: 'تنبيه', cta: 'دعوة للتفاعل' };
@@ -9,7 +9,7 @@ const TYPES = { hook: 'افتتاحية', fact: 'معلومة', icons: 'أيقو
 /* ── اتصال ── */
 async function api(path, opt = {}) {
   opt.headers = Object.assign({ 'X-Key': KEY }, opt.headers || {});
-  const r = await fetch('/api' + path, opt);
+  const r = await fetch('api' + path, opt);
   if (r.status === 401) { showLogin(); throw new Error('كلمة السر'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.detail || j.error || ('خطأ ' + r.status));
@@ -194,7 +194,7 @@ function poll(id) {
   }).catch(() => { pollT = setTimeout(() => poll(id), 5000); });
 }
 function showResult(j) {
-  const u = '/api/jobs/' + j.id + '/final.mp4?k=' + encodeURIComponent(KEY);
+  const u = 'api/jobs/' + j.id + '/final.mp4?k=' + encodeURIComponent(KEY);
   $('resultVideo').src = u; $('downloadLink').href = u; $('result').style.display = '';
   const q = j.voice_quality != null ? ' · دقة النطق ' + Math.round(j.voice_quality * 100) + '٪' : '';
   $('resultMeta').textContent = `MP4 · 1080×1920 · 30fps · ${j.duration}ث${q} · الوقت: صوت ${j.timings?.voice}ث، مشاهد ${j.timings?.render}ث`;
@@ -210,4 +210,4 @@ $('loginBtn').onclick = async () => { KEY = $('pw').value.trim(); localStorage.s
 $('pw').onkeydown = e => { if (e.key === 'Enter') $('loginBtn').click(); };
 
 load(); renderAll(); renderPlan();
-fetch('/api/ping').then(r => r.json()).then(p => { if (p.auth && !KEY) showLogin(); else { loadConfig(); listJobs(); const last = JSON.parse(localStorage.getItem(LS.jobs) || '[]')[0]; if (last) api('/jobs/' + last).then(j => { if (j.stage !== 'done' && j.stage !== 'error') { setTab('export'); poll(last); } }).catch(() => { }); } }).catch(() => status('studioStatus', 'الخادم غير متصل — المشروع محفوظ محلياً.', 1));
+fetch('api/ping').then(r => r.json()).then(p => { if (p.auth && !KEY) showLogin(); else { loadConfig(); listJobs(); const last = JSON.parse(localStorage.getItem(LS.jobs) || '[]')[0]; if (last) api('/jobs/' + last).then(j => { if (j.stage !== 'done' && j.stage !== 'error') { setTab('export'); poll(last); } }).catch(() => { }); } }).catch(() => status('studioStatus', 'الخادم غير متصل — المشروع محفوظ محلياً.', 1));

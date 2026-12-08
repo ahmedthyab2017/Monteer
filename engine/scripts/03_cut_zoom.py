@@ -94,10 +94,13 @@ else:
         cw=int(SW/z)//2*2; ch=int(SH/z)//2*2
         x=(SW-cw)//2; y=int((SH-ch)*ANCH)
         PIECES.append((s,e,f"crop={cw}:{ch}:{x}:{y}"))
+# مونتير: تلاشي 8 ملي ثانية على طرفي كل مقطع صوت — القص وسط الكلام (حذف كلمة) يطلع بلا «طقّة»
+def _mf(d):
+    return f",afade=t=in:d=0.008,afade=t=out:st={max(0.0,d-0.008):.4f}:d=0.008" if d>0.05 else ""
 for i,(s,e,crop) in enumerate(PIECES):
     fc.append(f"[0:v]trim=start={s:.4f}:end={e:.4f},setpts=PTS-STARTPTS,{crop},"
               f"scale=1080:1920:flags=lanczos,setsar=1[v{i}]")
-    fc.append(f"[0:a]atrim=start={s:.4f}:end={e:.4f},asetpts=PTS-STARTPTS[a{i}]")
+    fc.append(f"[0:a]atrim=start={s:.4f}:end={e:.4f},asetpts=PTS-STARTPTS{_mf(e-s)}[a{i}]")
     v.append(f"[v{i}]"); a.append(f"[a{i}]")
 fc.append("".join(v)+f"concat=n={len(PIECES)}:v=1:a=0[vc0]")
 fc.append("".join(a)+f"concat=n={len(PIECES)}:v=0:a=1[ac0]")
@@ -152,7 +155,7 @@ if os.environ.get("MONTEER_LOWMEM") and GRADE != "auto":
         _pre=min(2.0,_T0+s_)   # نبحث قبل المقطع بثانيتين ثم trim بالضبط — نفس فريمات القص الأصلي
         _ss=_T0+s_-_pre
         _f=(f"[0:v]trim=start={_pre:.4f}:end={_pre+e_-s_:.4f},setpts=PTS-STARTPTS,{crop},scale=1080:1920:flags=lanczos,setsar=1[v];"
-            f"[0:a]atrim=start={_pre:.4f}:end={_pre+e_-s_:.4f},asetpts=PTS-STARTPTS[a]")
+            f"[0:a]atrim=start={_pre:.4f}:end={_pre+e_-s_:.4f},asetpts=PTS-STARTPTS{_mf(e_-s_)}[a]")
         return subprocess.call(["ffmpeg","-v","error","-nostats","-threads","2","-ss",f"{_ss:.4f}","-i",SRC,"-filter_complex",_f,
             "-map","[v]","-map","[a]","-c:v","libx264","-preset","ultrafast","-crf","12",
             "-c:a","pcm_s16le","-ar","48000","-ac","2","-y",_parts[i]])

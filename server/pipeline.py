@@ -4,6 +4,7 @@
 """
 import json, os, re, shutil, subprocess, sys, time
 
+import smartcut
 from transcribe import transcribe
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -120,8 +121,9 @@ def analyze(job):
                 w["word"] = " " + dic[k]
                 fixed += 1
         text = " ".join(norm(w["word"]) or w["word"].strip() for w in s["words"])
+        ww = [[norm(w["word"]) or w["word"].strip(), round(w["start"], 3), round(w["end"], 3)] for w in s["words"]]
         sents.append({"start": round(s["words"][0]["start"], 2), "end": round(s["words"][-1]["end"], 2),
-                      "orig": text, "text": text,
+                      "orig": text, "text": text, "w": ww, "cut": [], "sus": smartcut.suspects(ww),
                       "drop": any(h in s["text"] for h in HALLU),
                       "flag": "جملة يكتبها Whisper من عنده — غير موجودة بالصوت" if any(h in s["text"] for h in HALLU) else ""})
     d["segments"] = [s for s in d["segments"] if s.get("words")]
@@ -170,15 +172,24 @@ def _learn(b, pairs, need=2):
 
 
 # ---------------- المرحلة B ----------------
-def _rebuild_words(seg, text):
-    """نص معدّل بعدد كلمات مختلف: نوزّع الكلمات الجديدة على زمن الجملة بالتناسب مع طول كل كلمة."""
-    words = text.split()
-    a, z = seg["words"][0]["start"], seg["words"][-1]["end"]
-    total = sum(len(w) + 1 for w in words) or 1
-    out, t = [], a
-    for w in words:
-        dt = (z - a) * (len(w) + 1) / total
-        out.append({"word": " " + w, "start": round(t, 3), "end": round(t + dt, 3)})
+def _rebuild_words(words, text):
+    """نص معدّل بعدد كلمات مختلف: نوزّع الكلمات الجديدة على زمن الكلمات الباقية (بدون الفجوات المقصوصة)
+    بالتناسب مع طول كل كلمة."""
+    new = text.split()
+    spans = [(w["start"], w["end"]) for w in words if w["end"] > w["start"]] or [(words[0]["start"], words[-1]["end"] + 0.01)]
+    dur = sum(b - a for a, b in spans)
+    total = sum(len(w) + 1 for w in new) or 1
+
+    def at(t):   # زمن افتراضي على الكلام الباقي ← زمن حقيقي بالفيديو
+        for a, b in spans:
+            if t <= b - a + 1e-9:
+                return a + t
+            t -= b - a
+        return spans[-1][1]
+    out, t = [], 0.0
+    for w in new:
+        dt = dur * (len(w) + 1) / total
+        out.append({"word": " " + w, "start": round(at(t), 3), "end": round(at(t + dt), 3)})
         t += dt
     return out
 
@@ -194,12 +205,20 @@ def produce(job, edits, opts=None):
     segs = d["segments"]
     learned_pairs = []
     drop_idx = []
+    word_cuts = []          # فترات كلمات محذوفة (تأتأة، تكرار، جزء من جملة)
     for i, (s, e) in enumerate(zip(segs, edits)):
-        new = " ".join(e["text"].split())
-        old = [norm(w["word"]) or w["word"].strip() for w in s["words"]]
-        if e.get("drop") or not new:
+        new = " ".join((e.get("text") or "").split())
+        cut = {j for j in (e.get("cut") or []) if isinstance(j, int) and 0 <= j < len(s["words"])}
+        kept = [w for j, w in enumerate(s["words"]) if j not in cut]
+        if e.get("drop") or not new or not kept:
             drop_idx.append(i + 1)
             continue
+        if cut:
+            pe = segs[i - 1]["words"][-1]["end"] if i > 0 else None
+            ns = segs[i + 1]["words"][0]["start"] if i + 1 < len(segs) else None
+            word_cuts += smartcut.word_ranges(s["words"], cut, pe, ns)
+            s["words"] = kept
+        old = [norm(w["word"]) or w["word"].strip() for w in s["words"]]
         nw = new.split()
         if len(nw) == len(old):
             for o, n in zip(old, nw):
@@ -208,30 +227,22 @@ def produce(job, edits, opts=None):
             for w, n in zip(s["words"], nw):
                 w["word"] = " " + n
         else:
-            s["words"] = _rebuild_words(s, new)
+            s["words"] = _rebuild_words(s["words"], new)
         s["text"] = " " + new
     json.dump(d, open(os.path.join(W, "a.json"), "w", encoding="utf-8"), ensure_ascii=False)
     promoted = _learn(b, learned_pairs)
-    # الجمل المحذوفة: تنشال من الكلام ومن الصوت والصورة (نطرح زمنها من مقاطع القص)
-    if drop_idx:
-        cut = json.load(open(os.path.join(W, "cut.json"), encoding="utf-8"))
-        keep = cut["keep"]
-        for i in drop_idx:
-            s = segs[i - 1]
-            a, z = s["words"][0]["start"] - 0.05, s["words"][-1]["end"] + 0.05
-            nk = []
-            for k0, k1 in keep:
-                if k1 <= a or k0 >= z:
-                    nk.append([k0, k1])
-                    continue
-                if k0 < a - 0.2:
-                    nk.append([k0, a])
-                if k1 > z + 0.2:
-                    nk.append([z, k1])
-            keep = nk
-        cut["keep"] = keep
-        cut.pop("zooms", None)
-        json.dump(cut, open(os.path.join(W, "cut.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    # المحذوف: ينشال من الكلام ومن الصوت والصورة (نطرح زمنه من مقاطع القص)
+    if drop_idx or word_cuts:
+        cut_j = json.load(open(os.path.join(W, "cut.json"), encoding="utf-8"))
+        keep = cut_j["keep"]
+        keep = smartcut.subtract(keep, [[segs[i - 1]["words"][0]["start"] - 0.05, segs[i - 1]["words"][-1]["end"] + 0.05]
+                                        for i in drop_idx], 0.2)
+        keep = smartcut.subtract(keep, word_cuts, 0.08)
+        if not keep:
+            raise RuntimeError("الحذف شال كل الفيديو")
+        cut_j["keep"] = keep
+        cut_j.pop("zooms", None)
+        json.dump(cut_j, open(os.path.join(W, "cut.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         d["segments"] = [s for j, s in enumerate(segs) if (j + 1) not in drop_idx]
         json.dump(d, open(os.path.join(W, "a.json"), "w", encoding="utf-8"), ensure_ascii=False)
         segs = d["segments"]

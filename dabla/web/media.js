@@ -77,13 +77,13 @@
     $('mEdit').style.display = '';
     $('mTitle').value = M.title || ''; $('mCredit').value = M.credit || ''; $('mOutro').value = M.outro || ''; $('mOutroSub').value = M.outroSub || '';
     $('mCap').value = M.caption || '';
-    const a = $('mAudio'); a.src = '/api/media/' + M.id + '/audio?k=' + encodeURIComponent(localStorage.getItem('dabla_key') || ''); a.style.display = '';
+    const a = $('mAudio'); a.src = 'api/media/' + M.id + '/audio?k=' + encodeURIComponent((localStorage.getItem('dabla_key') || localStorage.getItem('mk') || '')); a.style.display = '';
     $('mVis').checked = M.visuals !== false; themeChips(); renderCards(); setTimeout(() => preview(M.cards[0].lines[M.cards[0].lines.length - 1].s + 1), 400);
   }
 
   async function api(path, opt = {}) {
-    opt.headers = Object.assign({ 'X-Key': localStorage.getItem('dabla_key') || '' }, opt.headers || {});
-    const r = await fetch('/api' + path, opt);
+    opt.headers = Object.assign({ 'X-Key': (localStorage.getItem('dabla_key') || localStorage.getItem('mk') || '') }, opt.headers || {});
+    const r = await fetch('api' + path, opt);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.detail || j.error || ('خطأ ' + r.status));
     return j;
@@ -93,7 +93,7 @@
     const f = e.target.files[0]; if (!f) return;
     if (f.size > 300 * 1048576) { say('mStatus', 'الملف أكبر من 300 ميگا.', 1); return; }
     const fd = new FormData(); fd.append('file', f);
-    const x = new XMLHttpRequest(); x.open('POST', '/api/media'); x.setRequestHeader('X-Key', localStorage.getItem('dabla_key') || '');
+    const x = new XMLHttpRequest(); x.open('POST', 'api/media'); x.setRequestHeader('X-Key', (localStorage.getItem('dabla_key') || localStorage.getItem('mk') || ''));
     x.upload.onprogress = ev => { if (ev.lengthComputable) { const p = Math.round(ev.loaded / ev.total * 100); $('mProg').style.width = (p * .3) + '%'; say('mStatus', 'أرفع الملف… ' + p + '٪'); } };
     x.onload = () => {
       let j = {}; try { j = JSON.parse(x.responseText); } catch (er) { }
@@ -137,7 +137,7 @@
       $('mRProg').style.width = (j.pct || 0) + '%';
       say('mRStatus', (j.msg || '') + (j.stage !== 'done' && j.stage !== 'error' ? ' · ' + (j.pct || 0) + '٪' : ''), j.stage === 'error');
       if (j.stage === 'done') {
-        const u = '/api/jobs/' + j.id + '/final.mp4?k=' + encodeURIComponent(localStorage.getItem('dabla_key') || '');
+        const u = 'api/jobs/' + j.id + '/final.mp4?k=' + encodeURIComponent((localStorage.getItem('dabla_key') || localStorage.getItem('mk') || ''));
         $('mVideo').src = u; $('mDl').href = u; $('mResult').style.display = ''; $('mRender').disabled = false;
         say('mRStatus', '✓ جاهز · ' + j.duration + ' ثانية · 1080×1920'); return;
       }

@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import pipeline
+import smartcut
 
 ROOT = pipeline.ROOT
 JOBS = os.path.join(pipeline.DATA, "jobs")
@@ -165,8 +166,44 @@ def get_job(jid: str, x_key: str = Header("")):
     m = job.get()
     sp = os.path.join(job.dir, "sentences.json")
     if os.path.exists(sp):
-        m["sentences"] = json.load(open(sp, encoding="utf-8"))
+        m["sentences"] = _sentences(job)
     return m
+
+
+def _sentences(job):
+    """جمل المراجعة مع كلمات كل جملة وتوقيتها. المهام القديمة (قبل القص بالكلمة) نكمّلها من كتابة Whisper الأصلية."""
+    sents = json.load(open(os.path.join(job.dir, "sentences.json"), encoding="utf-8"))
+    if sents and "w" not in sents[0]:
+        src = os.path.join(job.dir, "a_review.json")
+        if not os.path.exists(src):
+            src = os.path.join(job.dir, "a.json")
+        segs = json.load(open(src, encoding="utf-8"))["segments"]
+        for s, g in zip(sents, segs):
+            s["w"] = [[pipeline.norm(w["word"]) or w["word"].strip(), round(w["start"], 3), round(w["end"], 3)] for w in g["words"]]
+            s["cut"], s["sus"] = [], smartcut.suspects(s["w"])
+    return sents
+
+
+@app.post("/api/jobs/{jid}/command")
+def command(jid: str, body: dict, x_key: str = Header("")):
+    """أمر حر («احذف كلامي عن المخاطر») أو «نظّف التأتأة» ← اقتراح حذف تعرضه الواجهة قبل الإنتاج."""
+    auth(x_key)
+    job = Job(os.path.basename(jid))
+    job.get()
+    sents = _sentences(job)
+    state = body.get("sentences") or []
+    for s, st in zip(sents, state):          # حالة الواجهة الحالية (ما حذفه المستخدم بيده)
+        s["drop"] = bool(st.get("drop"))
+        s["cut"] = [j for j in (st.get("cut") or []) if isinstance(j, int)]
+    try:
+        if body.get("mode") == "stutter":
+            plan = smartcut.stutter_plan(sents)
+            n = sum(len(v) for v in plan.values())
+            return {"drop": [], "cut": {str(i): v for i, v in plan.items()}, "words": n,
+                    "say": f"علّمت {smartcut.n_words(n)} تأتأة وتكرار للحذف" if n else "ما لقيت تأتأة واضحة بالكتابة"}
+        return smartcut.command(body.get("cmd", ""), sents)
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/jobs/{jid}/produce")
@@ -176,12 +213,13 @@ def produce(jid: str, body: dict, x_key: str = Header("")):
     m = job.get()
     if m.get("stage") not in ("review", "done", "error"):
         raise HTTPException(409, "المهمة ما زالت تعمل")
-    sents = json.load(open(os.path.join(job.dir, "sentences.json"), encoding="utf-8"))
+    sents = _sentences(job)
     edits = body.get("sentences", [])
     if len(edits) != len(sents):
         raise HTTPException(400, "عدد الجمل لا يطابق")
     for s, e in zip(sents, edits):
         s["text"], s["drop"] = e.get("text", s["text"]), bool(e.get("drop"))
+        s["cut"] = sorted({j for j in (e.get("cut") or []) if isinstance(j, int) and j >= 0})
     json.dump(sents, open(os.path.join(job.dir, "sentences.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     if m.get("stage") != "review":     # إعادة إنتاج: نرجع لنسخة التحليل الأصلية
         shutil.copy(os.path.join(job.dir, "a_review.json"), os.path.join(job.dir, "a.json"))
@@ -273,4 +311,27 @@ def logo_png():
     return FileResponse(p)
 
 
+# ---- دَبْلَة (فيديو من فكرة) داخل نفس التطبيق: نفس الخادم ونفس كلمة المرور، على /dabla ----
+def _mount_dabla():
+    import sys
+    if not os.path.isdir(os.path.join(ROOT, "dabla", "server")):
+        return
+    os.environ.setdefault("DABLA_PASSWORD", PASSWORD)
+    os.environ.setdefault("DABLA_DATA", os.path.join(pipeline.DATA, "dabla"))
+    os.environ.setdefault("DABLA_NODE_MODULES", os.path.join(pipeline.ENGINE, "node_modules"))
+    sys.path.insert(0, ROOT)
+    try:
+        from dabla.server.app import app as dabla_app
+        app.mount("/dabla", dabla_app, name="dabla")
+    except Exception:          # دَبْلَة ما تشتغل؟ مونتير يكمل طبيعي
+        traceback.print_exc()
+
+
+@app.get("/dabla")
+def _dabla_slash():
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse("/dabla/")
+
+
+_mount_dabla()
 app.mount("/", StaticFiles(directory=os.path.join(ROOT, "web"), html=True), name="web")

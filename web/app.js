@@ -40,7 +40,7 @@ function show(id) {
   for (const s of ['login', 'home', 'reels', 'job', 'brand']) $('#' + s).classList.toggle('hidden', s !== id);
   $('#tabs').classList.toggle('hidden', id === 'login' || id === 'job');
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.go === id));
-  if (id !== 'job') { clearInterval(timer); current = null; const pv = $('#pv'); if (pv) pv.pause(); }
+  if (id !== 'job') { clearInterval(timer); current = null; stopPlay(); $('#wsheet').classList.add('hidden'); }
   if (id === 'home') loadHome();
   if (id === 'reels') loadReels();
   if (id === 'brand') loadBrand();
@@ -145,8 +145,9 @@ async function openJob(id) {
   current = id; jobData = null; delArmed = 0;
   $('#sents').innerHTML = ''; $('#player').removeAttribute('src'); $('#pv').removeAttribute('src');
   show('job'); current = id;
+  clearInterval(timer);
   await refresh();
-  clearInterval(timer); timer = setInterval(refresh, 3000);
+  if (current === id && !['review', 'done', 'error'].includes(jobData?.stage)) timer = setInterval(refresh, 3000);
 }
 async function refresh() {
   if (!current) return;
@@ -175,37 +176,129 @@ async function refresh() {
   if (now === 3 || now === 5 || err) clearInterval(timer);
 }
 
-/* المراجعة: تسمع الجملة، تصحح، تحذف */
-let stopAt = null;
+/* المراجعة: تسمع الجملة، تضغط على أي كلمة لتحذفها أو تصححها، أو تكتب أمراً («احذف كلامي عن المخاطر») */
+const SUS_LABEL = { filler: 'صوت تردد', repeat: 'كلمة مكررة', partial: 'كلمة مقطوعة', long: 'كلمة ممطوطة — اسمعها' };
+let RV = [], playing = null, raf = 0, undoStack = [], rangeFrom = null, sheetAt = null;
 const pv = $('#pv');
-pv.ontimeupdate = () => { if (stopAt != null && pv.currentTime >= stopAt) { pv.pause(); stopAt = null; document.querySelectorAll('.sent.playing').forEach(x => x.classList.remove('playing')); } };
-function playSent(li, s) {
-  document.querySelectorAll('.sent.playing').forEach(x => x.classList.remove('playing'));
-  li.classList.add('playing');
-  pv.currentTime = Math.max(0, s.start - 0.15); stopAt = s.end + 0.25; pv.play().catch(() => {});
+function stopPlay() { pv.pause(); playing = null; cancelAnimationFrame(raf); document.querySelectorAll('.sent.playing').forEach(x => x.classList.remove('playing')); }
+function tick() {   // تشغيل يقفز فوق الكلمات المحذوفة — تسمع الجملة كما ستطلع بالريل
+  if (!playing) return;
+  const t = pv.currentTime, { st, to } = playing;
+  if (t >= to || pv.paused) return stopPlay();
+  for (const j of st.cut) { const w = st.s.w[j]; if (w && t >= w[1] - 0.03 && t < w[2]) { pv.currentTime = w[2] + 0.01; break; } }
+  raf = requestAnimationFrame(tick);
+}
+function playRange(st, from, to) {
+  stopPlay(); st.li.classList.add('playing');
+  playing = { st, to }; pv.currentTime = Math.max(0, from); pv.play().then(() => { raf = requestAnimationFrame(tick); }).catch(() => {});
+}
+const keptText = st => st.s.w.map((w, j) => st.cut.has(j) ? null : (st.fix[j] ?? w[0])).filter(Boolean).join(' ');
+function stateFrom(s) {
+  const st = { s, cut: new Set(s.cut || []), fix: {}, drop: !!s.drop, edit: null, li: null, sus: new Map((s.sus || []).map(([j, k]) => [j, k])) };
+  const kept = s.w.map((w, j) => [j, w[0]]).filter(([j]) => !st.cut.has(j));
+  const tw = (s.text || '').split(/\s+/).filter(Boolean);
+  if (tw.length === kept.length) kept.forEach(([j, o], k) => { if (tw[k] !== o) st.fix[j] = tw[k]; });
+  else if (s.text && s.text !== s.orig) st.edit = s.text;
+  return st;
+}
+function paintSent(st, fresh) {
+  const li = st.li; li.className = 'sent' + (st.drop ? ' dropped' : '') + (playing?.st === st ? ' playing' : '');
+  const box = li.querySelector('.words'), ta = li.querySelector('textarea');
+  box.classList.toggle('hidden', st.edit != null); ta.classList.toggle('hidden', st.edit == null);
+  li.querySelector('.edit').classList.toggle('on', st.edit != null);
+  box.innerHTML = '';
+  st.s.w.forEach((w, j) => {
+    const b = el('button', 'w' + (st.cut.has(j) ? ' cut' : '') + (st.sus.has(j) ? ' sus' : '') + (fresh && fresh.has(j) ? ' new' : '') + (rangeFrom?.st === st && rangeFrom.j === j ? ' from' : ''), st.fix[j] ?? w[0]);
+    b.type = 'button'; b.onclick = () => wordTap(st, j); box.appendChild(b);
+  });
 }
 function renderReview(j) {
-  pv.src = fileUrl(j.id, 'preview');
+  pv.src = fileUrl(j.id, 'preview'); stopPlay(); undoStack = []; rangeFrom = null; $('#cmdRes').classList.add('hidden');
   const ol = $('#sents'); ol.innerHTML = '';
-  (j.sentences || []).forEach(s => {
-    const li = el('li', 'sent' + (s.drop ? ' dropped' : ''));
+  RV = (j.sentences || []).map(stateFrom);
+  RV.forEach(st => {
+    const s = st.s, li = el('li', 'sent'); st.li = li;
     const head = el('div', 'head');
     const play = el('button', 'play'); play.innerHTML = ico('i-play'); play.setAttribute('aria-label', 'اسمع الجملة');
-    head.append(play, el('span', 'time', fmt(s.start)), el('span', 'sp'));
+    const edit = el('button', 'edit'); edit.innerHTML = ico('i-pen'); edit.setAttribute('aria-label', 'عدّل الجملة كتابةً');
     const del = el('button', 'del'); del.innerHTML = ico('i-trash'); del.setAttribute('aria-label', 'احذف الجملة');
-    head.appendChild(del); li.appendChild(head);
+    head.append(play, el('span', 'time', fmt(s.start)), el('span', 'sp'), edit, del); li.appendChild(head);
     if (s.flag) { const f = el('div', 'flag'); f.innerHTML = ico('i-warn'); f.appendChild(el('span', '', s.flag)); li.appendChild(f); }
-    const ta = el('textarea'); ta.rows = 1; ta.value = s.text; li.appendChild(ta);
+    const box = el('div', 'words'); li.appendChild(box);
+    const ta = el('textarea'); ta.rows = 1; li.appendChild(ta);
     const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
-    ta.oninput = fit; setTimeout(fit);
-    play.onclick = () => playSent(li, s);
-    ta.onfocus = () => playSent(li, s);
-    del.onclick = () => li.classList.toggle('dropped');
-    ol.appendChild(li);
+    ta.oninput = () => { st.edit = ta.value; fit(); };
+    play.onclick = () => playRange(st, s.start - 0.15, s.end + 0.25);
+    edit.onclick = () => { st.edit = st.edit == null ? keptText(st) : null; ta.value = st.edit || ''; paintSent(st); setTimeout(fit); if (st.edit != null) ta.focus(); };
+    del.onclick = () => { pushUndo(); st.drop = !st.drop; paintSent(st); };
+    if (st.edit != null) { ta.value = st.edit; setTimeout(fit); }
+    paintSent(st); ol.appendChild(li);
   });
+  const nSus = RV.reduce((n, st) => n + [...st.sus.values()].filter(k => k !== 'long').length, 0);
+  $('#susInfo').textContent = nSus ? `لقيت ${nSus} كلمة فيها تأتأة أو تكرار — معلّمة بالبرتقالي` : '';
   pickedStyle = j.capStyle || brand.capStyle || 'card';
   renderStyles($('#styles'), () => pickedStyle, k => pickedStyle = k);
 }
+/* الضغط على كلمة: صفحة صغيرة تحت — اسمعها، احذفها، صححها، أو حدّد مقطعاً */
+function wordTap(st, j) {
+  if (rangeFrom && rangeFrom.st === st && rangeFrom.j !== j) {
+    pushUndo(); const [a, b] = [Math.min(rangeFrom.j, j), Math.max(rangeFrom.j, j)];
+    const allCut = [...Array(b - a + 1).keys()].every(k => st.cut.has(a + k));
+    for (let k = a; k <= b; k++) allCut ? st.cut.delete(k) : st.cut.add(k);
+    rangeFrom = null; if (st.cut.size === st.s.w.length) { st.cut.clear(); st.drop = true; }
+    paintSent(st); return toast(allCut ? 'رجّعت المقطع' : `حذفت ${b - a + 1} كلمة`);
+  }
+  rangeFrom = null; sheetAt = { st, j };
+  const w = st.s.w[j];
+  $('#wsWord').textContent = st.fix[j] ?? w[0];
+  $('#wsWhy').textContent = st.sus.has(j) ? SUS_LABEL[st.sus.get(j)] : '';
+  $('#wsFix').value = st.fix[j] ?? w[0];
+  $('#wsCut').innerHTML = ico(st.cut.has(j) ? 'i-undo' : 'i-trash') + (st.cut.has(j) ? 'أرجع الكلمة' : 'احذف الكلمة');
+  $('#wsheet').classList.remove('hidden');
+  playRange(st, w[1] - 0.45, w[2] + 0.45);
+}
+function closeSheet() { $('#wsheet').classList.add('hidden'); sheetAt = null; }
+$('#wsheet').onclick = e => { if (e.target.id === 'wsheet') closeSheet(); };
+$('#wsClose').onclick = closeSheet;
+$('#wsPlay').onclick = () => { const { st, j } = sheetAt, w = st.s.w[j]; playRange(st, w[1] - 1.2, w[2] + 1.0); };
+$('#wsCut').onclick = () => {
+  const { st, j } = sheetAt; pushUndo();
+  st.cut.has(j) ? st.cut.delete(j) : st.cut.add(j);
+  if (st.cut.size === st.s.w.length) { st.cut.clear(); st.drop = true; toast('حُذفت الجملة كاملة'); }
+  paintSent(st); closeSheet();
+};
+$('#wsSave').onclick = () => {
+  const { st, j } = sheetAt, v = $('#wsFix').value.trim();
+  if (!v) return toast('اكتب الكلمة الصحيحة أو احذفها');
+  if (v === st.s.w[j][0]) delete st.fix[j]; else st.fix[j] = v;
+  paintSent(st); closeSheet();
+};
+$('#wsRange').onclick = () => { const { st, j } = sheetAt; rangeFrom = { st, j }; closeSheet(); paintSent(st); toast('اضغط آخر كلمة بالمقطع الذي تريد حذفه'); };
+/* الأوامر */
+function pushUndo() { undoStack.push(RV.map(st => ({ cut: new Set(st.cut), drop: st.drop }))); if (undoStack.length > 30) undoStack.shift(); }
+$('#cmdUndo').onclick = () => {
+  const u = undoStack.pop(); if (!u) return toast('ما أكو شي أتراجع عنه');
+  RV.forEach((st, i) => { st.cut = u[i].cut; st.drop = u[i].drop; paintSent(st); });
+  $('#cmdRes').classList.add('hidden'); toast('تراجعت');
+};
+async function runCmd(body) {
+  const go = $('#cmdGo'); go.disabled = true; go.classList.add('busy');
+  try {
+    body.sentences = RV.map(st => ({ drop: st.drop, cut: [...st.cut] }));
+    const r = await api('/api/jobs/' + current + '/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const touched = Object.keys(r.cut || {}).length + (r.drop || []).length;
+    if (touched) pushUndo();
+    let first = null;
+    for (const [i, js] of Object.entries(r.cut || {})) { const st = RV[+i]; if (!st) continue; const fresh = new Set(js.filter(j => !st.cut.has(j))); js.forEach(j => st.cut.add(j)); paintSent(st, fresh); first = first || st.li; }
+    for (const i of r.drop || []) { const st = RV[i]; if (!st) continue; st.drop = true; paintSent(st); first = first || st.li; }
+    $('#cmdMsg').textContent = r.say || ''; $('#cmdRes').classList.remove('hidden');
+    $('#cmdUndo').classList.toggle('hidden', !touched);
+    if (first) first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  } catch (e) { } finally { go.disabled = false; go.classList.remove('busy'); }
+}
+$('#cmdGo').onclick = () => { const c = $('#cmdIn').value.trim(); if (!c) return toast('اكتب شنو تريد تحذف'); runCmd({ cmd: c }); };
+$('#cmdIn').onkeydown = e => { if (e.key === 'Enter') $('#cmdGo').click(); };
+document.querySelectorAll('#quick button').forEach(b => b.onclick = () => b.dataset.q === 'stutter' ? runCmd({ mode: 'stutter' }) : ($('#cmdIn').value = b.dataset.q, runCmd({ cmd: b.dataset.q })));
 function renderStyles(box, get, set) {
   box.innerHTML = '';
   STYLES.forEach(st => {
@@ -217,9 +310,9 @@ function renderStyles(box, get, set) {
 }
 $('#sfxBtn').onclick = e => e.currentTarget.classList.toggle('on');
 $('#produceBtn').onclick = async () => {
-  const items = [...$('#sents').children].map(li => ({ text: li.querySelector('textarea').value.trim(), drop: li.classList.contains('dropped') }));
+  const items = RV.map(st => ({ text: (st.edit != null ? st.edit : keptText(st)).trim(), drop: st.drop, cut: [...st.cut].sort((a, b) => a - b) }));
   if (items.every(x => x.drop || !x.text)) return toast('لا يمكن حذف كل الجمل');
-  pv.pause();
+  stopPlay();
   $('#produceBtn').disabled = true;
   try {
     await api('/api/jobs/' + current + '/produce', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sentences: items, capStyle: pickedStyle, sfx: $('#sfxBtn').classList.contains('on') }) });
@@ -227,6 +320,7 @@ $('#produceBtn').onclick = async () => {
   } finally { $('#produceBtn').disabled = false; }
 };
 $('#reBtn').onclick = async () => {
+  clearInterval(timer);
   const j = await api('/api/jobs/' + current);
   $('#done').classList.add('hidden'); $('#review').classList.remove('hidden'); paintSteps(3);
   renderReview(j); window.scrollTo(0, 0);
