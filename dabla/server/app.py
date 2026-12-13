@@ -106,6 +106,42 @@ def config():
     return {"llm": bool(os.environ.get("GROQ_API_KEY")), "llm_cost": "مجاني ضمن حصة Groq المجانية", "engines": tts.engines()}
 
 
+# ── إعداد مفتاح ElevenLabs من داخل التطبيق (المفتاح ما يرجع للمتصفح أبداً بعد الحفظ) ──
+def _el_info(force=False):
+    st = tts.elevenlabs_status(force=force)
+    k = tts._el_key()
+    return {"source": tts.el_key_source(), "last4": k[-4:] if len(k) >= 12 else "", "status": st["status"],
+            "left": st.get("left"), "limit": st.get("limit")}
+
+
+@app.get("/api/settings/elevenlabs")
+def el_get():
+    return _el_info()
+
+
+@app.post("/api/settings/elevenlabs")
+async def el_save(req: Request):
+    key = ((await req.json()) or {}).get("key", "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{20,200}", key):
+        raise HTTPException(400, "هذا ما يشبه مفتاح ElevenLabs — انسخه كامل من صفحة API Keys")
+    st = tts.elevenlabs_status(key=key)
+    if st["status"] == "bad_key":
+        raise HTTPException(400, "ElevenLabs رفض هذا المفتاح — تأكد إنك نسخته كامل")
+    tts.save_el_key(key)
+    return _el_info(force=True)
+
+
+@app.post("/api/settings/elevenlabs/test")
+def el_test():
+    return _el_info(force=True)
+
+
+@app.delete("/api/settings/elevenlabs")
+def el_delete():
+    tts.clear_el_key()
+    return _el_info(force=True)
+
+
 @app.post("/api/script")
 async def script(req: Request):
     b = await req.json()

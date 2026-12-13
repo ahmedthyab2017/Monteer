@@ -37,8 +37,42 @@ def _key():
     return os.environ.get("GROQ_API_KEY", "")
 
 
+EL_KEY_FILE = os.path.join(DATA, "secrets", "elevenlabs.key")
+
+
 def _el_key():
+    """المفتاح المحفوظ من إعدادات التطبيق أولاً، وإلا متغير البيئة ELEVENLABS_API_KEY."""
+    try:
+        k = open(EL_KEY_FILE, encoding="utf-8").read().strip()
+        if k:
+            return k
+    except OSError:
+        pass
     return os.environ.get("ELEVENLABS_API_KEY", "").strip()
+
+
+def el_key_source():
+    if os.path.exists(EL_KEY_FILE):
+        return "app"
+    return "env" if os.environ.get("ELEVENLABS_API_KEY", "").strip() else None
+
+
+def save_el_key(key):
+    os.makedirs(os.path.dirname(EL_KEY_FILE), mode=0o700, exist_ok=True)
+    tmp = EL_KEY_FILE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(key.strip())
+    os.replace(tmp, EL_KEY_FILE)
+    _state.update(el=None, el_checked=0, el_bad={})
+
+
+def clear_el_key():
+    try:
+        os.remove(EL_KEY_FILE)
+    except OSError:
+        pass
+    _state.update(el=None, el_checked=0, el_bad={})
 
 
 def _el_base():
@@ -84,15 +118,17 @@ def groq_tts_status(force=False):
     return st
 
 
-def elevenlabs_status(force=False):
-    """no_key / ok / quota (الرصيد خلص) / bad_key / error — يُفحص مرة كل 10 دقايق بدون صرف أي رصيد."""
-    if not _el_key():
+def elevenlabs_status(force=False, key=None):
+    """no_key / ok / quota (الرصيد خلص) / bad_key / error — يُفحص مرة كل 10 دقايق بدون صرف أي رصيد.
+    key: لفحص مفتاح جديد قبل حفظه (ما يغيّر الحالة المخزنة)."""
+    k = key or _el_key()
+    if not k:
         return {"status": "no_key"}
-    if not force and _state["el"] and time.time() - _state["el_checked"] < 600:
+    if key is None and not force and _state["el"] and time.time() - _state["el_checked"] < 600:
         return _state["el"]
     st = {"status": "ok"}
     try:
-        d = json.load(_http(_el_base() + "/v1/user/subscription", None, {"xi-api-key": _el_key()}, 20))
+        d = json.load(_http(_el_base() + "/v1/user/subscription", None, {"xi-api-key": k}, 20))
         used, lim = d.get("character_count"), d.get("character_limit")
         if isinstance(used, int) and isinstance(lim, int):
             st.update(left=max(0, lim - used), limit=lim, tier=d.get("tier"))
@@ -108,7 +144,8 @@ def elevenlabs_status(force=False):
             st = {"status": "error"}
     except Exception:
         st = {"status": "error"}
-    _state.update(el=st, el_checked=time.time())
+    if key is None:
+        _state.update(el=st, el_checked=time.time())
     return st
 
 

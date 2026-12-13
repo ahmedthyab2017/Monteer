@@ -376,8 +376,27 @@ async function loadBrand() {
   renderSvc(); renderDict(); renderPalettes();
   renderStyles($('#stylesBrand'), () => brandStyle, k => brandStyle = k);
   $('#logoPrev').src = brand.hasLogo ? '/api/brand/logo.png?t=' + Date.now() : 'icon.png';
+  loadEl();
   api('/api/ping').then(p => $('#engineInfo').textContent = 'الكتابة: ' + (p.engine === 'groq' ? 'Groq' : 'على الخادم')).catch(() => {});
 }
+/* ---------- مفتاح ElevenLabs (صوت دَبْلَة) ---------- */
+function elShow(i) {
+  const st = { ok: '✓ شغّال', no_key: 'ما أكو مفتاح — دَبْلَة تستخدم الصوت المجاني', quota: 'خلص الرصيد الشهري — يتجدد الشهر الجاي', bad_key: 'المفتاح مرفوض', error: 'ما گدرت أوصل لـ ElevenLabs هسه' }[i.status] || i.status;
+  const src = i.source === 'app' ? ' · محفوظ من هنا' + (i.last4 ? ' (ينتهي بـ ' + i.last4 + ')' : '') : i.source === 'env' ? ' · من إعدادات الاستضافة' : '';
+  const left = i.left != null ? ' · باقي ' + Number(i.left).toLocaleString('ar') + ' حرف هذا الشهر' : '';
+  $('#elState').textContent = st + src + left;
+  $('#elDel').classList.toggle('hidden', i.source !== 'app');
+}
+const elApi = (opt = {}) => api('/dabla/api/settings/elevenlabs' + (opt.test ? '/test' : ''), opt);
+function loadEl() { elApi().then(elShow).catch(() => $('#elState').textContent = 'ما گدرت أقرا الإعداد'); }
+$('#elSave').onclick = async () => {
+  const key = $('#elKey').value.trim(); if (!key) return toast('الصق المفتاح أول');
+  $('#elSave').disabled = true;
+  try { elShow(await elApi({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) })); $('#elKey').value = ''; toast('حُفظ المفتاح'); }
+  catch {} finally { $('#elSave').disabled = false; }
+};
+$('#elTest').onclick = async () => { $('#elState').textContent = 'أفحص…'; try { elShow(await elApi({ method: 'POST', test: 1 })); } catch {} };
+$('#elDel').onclick = async () => { if (!confirm('أحذف المفتاح المحفوظ؟')) return; try { elShow(await elApi({ method: 'DELETE' })); toast('انحذف المفتاح'); } catch {} };
 $('#svcAdd').onclick = () => { const v = $('#svcNew').value.trim(); if (!v) return; if (svc.length >= 4) return toast('أقصى شيء 4 خدمات'); svc.push(v); $('#svcNew').value = ''; renderSvc(); };
 $('#dAdd').onclick = () => { const a = $('#dWrong').value.trim(), c = $('#dRight').value.trim(); if (!a || !c) return toast('اكتب الكلمتين'); dict[a] = c; $('#dWrong').value = $('#dRight').value = ''; renderDict(); };
 $('#saveBrand').onclick = async () => {

@@ -145,7 +145,7 @@ function renderEngines() {
     const b = document.createElement('button'); b.className = 'engine' + (k === ENG ? ' active' : '') + (e.ok ? '' : ' off'); b.disabled = !e.ok && k !== 'chatterbox';
     let why = ''; if (k === 'groq' && !e.ok) why = e.status === 'terms' ? 'يحتاج قبول الشروط مرة وحدة بحساب Groq' : e.status === 'no_key' ? 'ما أكو مفتاح Groq' : 'غير متاح حالياً';
     if (k === 'chatterbox' && !e.ok) why = e.worker === 'down' ? 'خادم الصوت متوقف حالياً' : e.mode ? 'ارفع عينة صوت (رجالي أو نسائي) أدناه' : 'يحتاج خادم صوت منفصل (TTS_URL) — شوف التعليمات';
-    if (k === 'elevenlabs') why = e.ok ? (e.left != null ? 'باقي ' + e.left.toLocaleString('ar') + ' حرف هذا الشهر' : '') : e.status === 'no_key' ? 'ضيف مفتاح ElevenLabs بإعدادات الاستضافة' : e.status === 'quota' ? 'خلص الرصيد الشهري — يتجدد الشهر الجاي' : e.status === 'bad_key' ? 'المفتاح مرفوض — تأكد منه' : 'غير متاح حالياً';
+    if (k === 'elevenlabs') why = e.ok ? (e.left != null ? 'باقي ' + e.left.toLocaleString('ar') + ' حرف هذا الشهر' : '') : e.status === 'no_key' ? 'ضيف المفتاح من مونتير ← الهوية ← صوت ElevenLabs' : e.status === 'quota' ? 'خلص الرصيد الشهري — يتجدد الشهر الجاي' : e.status === 'bad_key' ? 'المفتاح مرفوض — تأكد منه' : 'غير متاح حالياً';
     if (k === 'chatterbox' && e.ok) why = (e.worker === 'loading' ? 'الخادم يحمّل النموذج (دقيقة أو دقيقتين) · ' : '') + 'العينات: ' + (e.samples.male ? 'رجالي ✓ ' : '') + (e.samples.female ? 'نسائي ✓' : '') + ' · ≈ دقيقة لكل جملة';
     b.innerHTML = `<b>${e.label}</b><small>${e.cost}${why ? ' · ' + why : ''}</small>`;
     b.onclick = () => { if (!e.ok && k !== 'chatterbox') return; ENG = k; renderEngines(); };

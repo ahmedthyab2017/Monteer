@@ -172,6 +172,13 @@
   <div class="dict" id="dict"></div>
   <div class="addRow"><input id="dWrong" placeholder="الغلط"><span class="arrow">←</span><input id="dRight" placeholder="الصحيح"><button class="btn ghost small" id="dAdd">إضافة</button></div>
   <div class="sticky"><button id="saveBrand" class="btn primary big">حفظ الهوية</button></div>
+  <h2>صوت ElevenLabs</h2>
+  <div class="card" id="elCard">
+    <small class="muted" id="elState">جارٍ الفحص…</small>
+    <label class="field"><span>المفتاح (API Key)</span><input id="elKey" type="password" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="الصق المفتاح هنا"></label>
+    <div class="addRow"><button class="btn primary small" id="elSave">حفظ</button><button class="btn ghost small" id="elTest">افحص المفتاح</button><button class="btn ghost small hidden" id="elDel">حذف</button></div>
+    <p class="hint">من موقع ElevenLabs: API Keys ← Create، انسخه والصقه هنا. يُحفظ على الخادم فقط ولا يظهر مرة ثانية.</p>
+  </div>
   <div class="card meta"><small id="engineInfo" class="muted"></small><button class="link" id="logout">تسجيل الخروج</button></div>
 </section>
 
