@@ -52,7 +52,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-go]'
 $('#loginBtn').onclick = async () => {
   const v = $('#pwLogin').value.trim(); if (!v) return toast('اكتب كلمة المرور');
   setKey(v);
-  try { await api('/api/ping'); show('home'); } catch { toast('كلمة المرور غير صحيحة'); }
+  try { await api('/api/ping'); show('home'); restoreSettings(); } catch { toast('كلمة المرور غير صحيحة'); }
 };
 $('#pwLogin').onkeydown = e => { if (e.key === 'Enter') $('#loginBtn').click(); };
 $('#logout').onclick = () => { setKey(''); show('login'); };
@@ -379,6 +379,40 @@ async function loadBrand() {
   loadEl();
   api('/api/ping').then(p => $('#engineInfo').textContent = 'الكتابة: ' + (p.engine === 'groq' ? 'Groq' : 'على الخادم')).catch(() => {});
 }
+/* ---------- نسخة احتياطية على هذا الجهاز: الخادم ما عنده قرص دائم، فكل نشر جديد يمسح إعداداته ---------- */
+const BK = { brand: 'mt_brand_bak', logo: 'mt_logo_bak', el: 'mt_el_sealed' };
+const bkGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const bkSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
+function backupBrand(b) { if (!b || !b.savedAt) return; const c = { ...b }; delete c.hasLogo; delete c._t; bkSet(BK.brand, JSON.stringify(c)); }
+async function backupLogo() {
+  try { const r = await fetch('/api/brand/logo.png?t=' + Date.now()); if (!r.ok) return; const bl = await r.blob(); if (bl.size > 3e6) return;
+    const u = new Uint8Array(await bl.arrayBuffer()); let bin = ''; for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    bkSet(BK.logo, 'data:image/png;base64,' + btoa(bin)); } catch {}
+}
+async function restoreSettings() {
+  try {
+    const srv = await api('/api/brand');
+    const bak = JSON.parse(bkGet(BK.brand) || 'null');
+    if (bak && bak.savedAt && (!srv.savedAt || srv.savedAt < bak.savedAt)) {
+      const restored = await api('/api/brand', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bak) });
+      backupBrand(restored);
+      const lg = bkGet(BK.logo);
+      if (lg) try {
+        const bin = atob(lg.split(',')[1]); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        const fd = new FormData(); fd.append('logo', new Blob([u], { type: 'image/png' }), 'logo.png'); await api('/api/brand/logo', { method: 'POST', body: fd }); brand._t = Date.now();
+      } catch {}
+      loadBrandHeader();
+    } else backupBrand(srv);
+  } catch {}
+  try {
+    const sealed = bkGet(BK.el);
+    if (sealed) {
+      const i = await api('/dabla/api/settings/elevenlabs');
+      if (i.source !== 'app') await api('/dabla/api/settings/elevenlabs/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sealed }) });
+    }
+  } catch {}
+}
+
 /* ---------- مفتاح ElevenLabs (صوت دَبْلَة) ---------- */
 function elShow(i) {
   const st = { ok: '✓ شغّال', no_key: 'ما أكو مفتاح — دَبْلَة تستخدم الصوت المجاني', quota: 'خلص الرصيد الشهري — يتجدد الشهر الجاي', bad_key: 'المفتاح مرفوض', error: 'ما گدرت أوصل لـ ElevenLabs هسه' }[i.status] || i.status;
@@ -392,22 +426,24 @@ function loadEl() { elApi().then(elShow).catch(() => $('#elState').textContent =
 $('#elSave').onclick = async () => {
   const key = $('#elKey').value.trim(); if (!key) return toast('الصق المفتاح أول');
   $('#elSave').disabled = true;
-  try { elShow(await elApi({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) })); $('#elKey').value = ''; toast('حُفظ المفتاح'); }
+  try { const i = await elApi({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) }); if (i.sealed) bkSet(BK.el, i.sealed); elShow(i); $('#elKey').value = ''; toast('حُفظ المفتاح'); }
   catch {} finally { $('#elSave').disabled = false; }
 };
 $('#elTest').onclick = async () => { $('#elState').textContent = 'أفحص…'; try { elShow(await elApi({ method: 'POST', test: 1 })); } catch {} };
-$('#elDel').onclick = async () => { if (!confirm('أحذف المفتاح المحفوظ؟')) return; try { elShow(await elApi({ method: 'DELETE' })); toast('انحذف المفتاح'); } catch {} };
+$('#elDel').onclick = async () => { if (!confirm('أحذف المفتاح المحفوظ؟')) return; try { elShow(await elApi({ method: 'DELETE' })); bkSet(BK.el, null); toast('انحذف المفتاح'); } catch {} };
 $('#svcAdd').onclick = () => { const v = $('#svcNew').value.trim(); if (!v) return; if (svc.length >= 4) return toast('أقصى شيء 4 خدمات'); svc.push(v); $('#svcNew').value = ''; renderSvc(); };
 $('#dAdd').onclick = () => { const a = $('#dWrong').value.trim(), c = $('#dRight').value.trim(); if (!a || !c) return toast('اكتب الكلمتين'); dict[a] = c; $('#dWrong').value = $('#dRight').value = ''; renderDict(); };
 $('#saveBrand').onclick = async () => {
   const body = { chips: svc, dictionary: dict, bg: pal.bg, acc: pal.acc, capStyle: brandStyle };
   F.forEach(k => body[k] = $('#b_' + k).value.trim());
   brand = await api('/api/brand', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  backupBrand(brand);
   toast('حُفظت الهوية');
 };
 $('#logoFile').onchange = async e => {
   const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append('logo', f);
   await api('/api/brand/logo', { method: 'POST', body: fd }); $('#logoPrev').src = '/api/brand/logo.png?t=' + Date.now(); brand._t = Date.now(); toast('تغيّر الشعار');
+  backupLogo(); if (!brand.savedAt) { brand = await api('/api/brand', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); backupBrand(brand); }
   e.target.value = '';
 };
 
@@ -415,5 +451,5 @@ $('#logoFile').onchange = async e => {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 (async () => {
   if (!KEY()) return show('login');
-  try { await api('/api/ping'); show('home'); } catch { show('login'); }
+  try { await api('/api/ping'); show('home'); restoreSettings(); } catch { show('login'); }
 })();

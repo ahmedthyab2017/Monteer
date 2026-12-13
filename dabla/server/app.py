@@ -3,7 +3,7 @@ import json, os, queue, re, shutil, subprocess, threading, time, traceback, uuid
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from . import llm, media, pipeline, tts
+from . import llm, media, pipeline, seal, tts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.environ.get("DABLA_DATA", os.path.join(ROOT, "data"))
@@ -128,7 +128,19 @@ async def el_save(req: Request):
     if st["status"] == "bad_key":
         raise HTTPException(400, "ElevenLabs رفض هذا المفتاح — تأكد إنك نسخته كامل")
     tts.save_el_key(key)
-    return _el_info(force=True)
+    # نسخة مشفّرة يحتفظ بها جهازك: إذا انمسح قرص الخادم بعد نشر جديد، التطبيق يرجّع المفتاح وحده
+    return dict(_el_info(force=True), sealed=seal.seal(key))
+
+
+@app.post("/api/settings/elevenlabs/restore")
+async def el_restore(req: Request):
+    if tts.el_key_source() == "app":
+        return dict(_el_info(), restored=False)
+    key = seal.unseal(((await req.json()) or {}).get("sealed", ""))
+    if not key or not re.fullmatch(r"[A-Za-z0-9_\-]{20,200}", key):
+        return dict(_el_info(), restored=False, invalid=True)
+    tts.save_el_key(key)
+    return dict(_el_info(force=True), restored=True)
 
 
 @app.post("/api/settings/elevenlabs/test")

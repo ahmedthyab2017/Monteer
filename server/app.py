@@ -289,6 +289,7 @@ def set_brand(body: dict, x_key: str = Header("")):
     b = pipeline.load_brand()
     body.pop("hasLogo", None)
     b.update(body)
+    b["savedAt"] = time.time()   # علامة إن الهوية محفوظة منك (مو النسخة الأولية) — الجهاز يحتفظ بنسخة ويرجّعها بعد كل نشر
     pipeline.save_brand(b)
     return b
 
