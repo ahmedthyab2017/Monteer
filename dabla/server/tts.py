@@ -4,6 +4,9 @@
                 مجاني ضمن الحصة المجانية لـ Groq (يحتاج قبول الشروط مرة وحدة من حساب Groq)؛ بالحساب المدفوع ≈ 0.04$ لكل 1000 حرف.
   chatterbox  — استنساخ صوت حقيقي من عينة (عراقي فعلي إذا العينة عراقية). MIT، مجاني، يحتاج ~5GB رام:
                 إمّا TTS_URL (خدمة tts_worker.py على جهاز/خادم ثاني) أو TTS_LOCAL=1 بنفس الحاوية.
+  elevenlabs  — ElevenLabs (eleven_multilingual_v2) بأصوات عراقية/عربية. الخطة المجانية ≈ 10 آلاف حرف بالشهر.
+                يحتاج ELEVENLABS_API_KEY بإعدادات الاستضافة فقط (لا يُكتب بالكود). إذا خلص الرصيد أو المفتاح غلط
+                ينتقل الإنتاج تلقائياً للمحرك المجاني التالي (استنساخ ← Orpheus ← بدون صوت).
   silent      — بدون تعليق صوتي (موسيقى مؤثرات + كابشن) بتوقيت تقديري.
 """
 import base64, difflib, io, json, os, re, subprocess, threading, time, urllib.error, urllib.request, uuid, wave
@@ -12,13 +15,46 @@ SR = 48000
 GROQ_VOICES = {"male": ["fahad", "sultan", "abdullah"], "female": ["noura", "lulwa", "aisha"]}
 DATA = os.environ.get("DABLA_DATA", "/app/data")
 VOICES_DIR = os.path.join(DATA, "voices")
-_state = {"groq_tts": None, "groq_checked": 0}
+_state = {"groq_tts": None, "groq_checked": 0, "el": None, "el_checked": 0}
+
+# ElevenLabs: أصوات عراقية أولاً، وبعدها صوت جاهز (premade) يشتغل بكل الخطط ومنها المجانية.
+# الأرقام مأخوذة من قائمة أصوات ElevenLabs. يمكن تغييرها بـ ELEVENLABS_VOICE_MALE / ELEVENLABS_VOICE_FEMALE.
+EL_VOICES = {
+    "male": [("YTHtiyF06gEdK0vQiiyd", "محمد البياتي · عراقي"), ("9FHjCdVXgA4tYxIYHTcZ", "سفيان · عراقي"),
+             ("27t8HdkwF7812XrcB2Ua", "مؤمل العباس · عراقي"), ("JBFqnCBsd6RMkjVDRZzb", "George · احتياطي")],
+    "female": [("mvheSqGjRoX5vNxBnjge", "زهراء نزار · عراقية"), ("M7ScG7ysSmXKnFTwvrS9", "نانوشة · عراقية"),
+               ("EXAVITQu4vr4xnSDxMaL", "Sarah · احتياطي")],
+}
+
+
+class VoiceUnavailable(RuntimeError):
+    """المحرك ما يگدر يكمل (رصيد خلص، مفتاح غلط، أو كل الأصوات مرفوضة) — نروح للمحرك الاحتياطي."""
 _cb = {"model": None}
 _lock = threading.Lock()
 
 
 def _key():
     return os.environ.get("GROQ_API_KEY", "")
+
+
+def _el_key():
+    return os.environ.get("ELEVENLABS_API_KEY", "").strip()
+
+
+def _el_base():
+    return os.environ.get("ELEVENLABS_BASE_URL", "https://api.elevenlabs.io").rstrip("/")
+
+
+def _el_model():
+    return os.environ.get("ELEVENLABS_MODEL", "eleven_multilingual_v2")
+
+
+def el_voices(gender):
+    v = list(EL_VOICES[gender])
+    own = os.environ.get("ELEVENLABS_VOICE_" + gender.upper(), "").strip()
+    if own:
+        v.insert(0, (own, "صوتك المختار"))
+    return v
 
 
 def _http(url, data=None, headers=None, timeout=120):
@@ -45,6 +81,34 @@ def groq_tts_status(force=False):
     except Exception:
         st = "error"
     _state.update(groq_tts=st, groq_checked=time.time())
+    return st
+
+
+def elevenlabs_status(force=False):
+    """no_key / ok / quota (الرصيد خلص) / bad_key / error — يُفحص مرة كل 10 دقايق بدون صرف أي رصيد."""
+    if not _el_key():
+        return {"status": "no_key"}
+    if not force and _state["el"] and time.time() - _state["el_checked"] < 600:
+        return _state["el"]
+    st = {"status": "ok"}
+    try:
+        d = json.load(_http(_el_base() + "/v1/user/subscription", None, {"xi-api-key": _el_key()}, 20))
+        used, lim = d.get("character_count"), d.get("character_limit")
+        if isinstance(used, int) and isinstance(lim, int):
+            st.update(left=max(0, lim - used), limit=lim, tier=d.get("tier"))
+            if lim - used < 50:
+                st["status"] = "quota"
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "ignore")
+        if e.code == 401 and "missing_permissions" in body:
+            st = {"status": "ok"}  # المفتاح شغّال بس ما عنده صلاحية قراءة الرصيد — نكمل عادي
+        elif e.code == 401:
+            st = {"status": "bad_key"}
+        else:
+            st = {"status": "error"}
+    except Exception:
+        st = {"status": "error"}
+    _state.update(el=st, el_checked=time.time())
     return st
 
 
@@ -99,7 +163,11 @@ def engines():
     g = groq_tts_status()
     cb = chatterbox_mode()
     ws = worker_status()
+    el = elevenlabs_status()
     return {
+        "elevenlabs": {"ok": el["status"] == "ok", "status": el["status"], "left": el.get("left"), "limit": el.get("limit"),
+                       "label": "ElevenLabs (أصوات عراقية)", "cost": "مجاني ضمن خطة ElevenLabs المجانية (≈ 10 آلاف حرف بالشهر)",
+                       "voices": {g_: [{"id": i, "name": n} for i, n in el_voices(g_)] for g_ in ("male", "female")}},
         "groq": {"ok": g == "ok", "status": g, "label": "Orpheus عربي (لهجة خليجية)", "cost": "مجاني ضمن حصة Groq المجانية",
                  "voices": {"male": GROQ_VOICES["male"], "female": GROQ_VOICES["female"]}},
         "chatterbox": {"ok": bool(cb) and ws != "down" and any(voice_sample(s) for s in ("male", "female")), "mode": cb, "worker": ws,
@@ -110,10 +178,12 @@ def engines():
 
 
 # ── أدوات صوت ────────────────────────────────────────────
-def to_wav48(src_bytes_or_path, out):
-    """يحوّل لأي صيغة → WAV 48k أحادي، ويقص الصمت من البداية والنهاية."""
+def to_wav48(src_bytes_or_path, out, trim_start=True):
+    """يحوّل لأي صيغة → WAV 48k أحادي، ويقص الصمت من البداية (اختياري) والنهاية."""
     inp = src_bytes_or_path if isinstance(src_bytes_or_path, str) else "pipe:0"
-    af = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.04,areverse,silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.1,areverse"
+    af = "areverse,silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.1,areverse"
+    if trim_start:
+        af = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.04," + af
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", inp, "-af", af, "-ac", "1", "-ar", str(SR), out],
                    input=None if isinstance(src_bytes_or_path, str) else src_bytes_or_path, check=True)
     with wave.open(out) as w:
@@ -195,6 +265,59 @@ def _groq_tts(text, voice):
             raise RuntimeError("Groq TTS: " + e.read().decode("utf-8", "ignore")[:200])
 
 
+def _el_words(al):
+    """توقيت الحروف من ElevenLabs → كلمات بنفس شكل Whisper [{word,start,end}]."""
+    if not al:
+        return None
+    ch, st, en = al.get("characters") or [], al.get("character_start_times_seconds") or [], al.get("character_end_times_seconds") or []
+    words, cur = [], None
+    for c, s0, e0 in zip(ch, st, en):
+        if c.isspace():
+            if cur:
+                words.append(cur)
+            cur = None
+        elif cur is None:
+            cur = {"word": c, "start": s0, "end": e0}
+        else:
+            cur["word"] += c
+            cur["end"] = e0
+    if cur:
+        words.append(cur)
+    return words or None
+
+
+def _elevenlabs(text, gender, voice_id=None):
+    """يرجع (صوت mp3، كلمات بتوقيتها). يجرب الصوت المختار ثم البقية؛ يرمي VoiceUnavailable إذا ماكو طريق."""
+    if not _el_key():
+        raise VoiceUnavailable("ما أكو مفتاح ElevenLabs")
+    ids = [i for i, _ in el_voices(gender)]
+    if voice_id:
+        ids = [voice_id] + [i for i in ids if i != voice_id]
+    bad = _state.setdefault("el_bad", {})  # أصوات رفضتها الخطة الحالية: ما نعيد تجربتها ساعة
+    ids = [i for i in ids if time.time() - bad.get(i, 0) > 3600] or ids
+    body = json.dumps({"text": text, "model_id": _el_model(), "language_code": "ar",
+                       "voice_settings": {"stability": 0.5, "similarity_boost": 0.8, "style": 0.0, "use_speaker_boost": True}}).encode()
+    last = ""
+    for vid in ids:
+        for attempt in range(3):
+            try:
+                url = f"{_el_base()}/v1/text-to-speech/{vid}/with-timestamps?output_format=mp3_44100_128"
+                d = json.load(_http(url, body, {"xi-api-key": _el_key(), "Content-Type": "application/json"}, 120))
+                return base64.b64decode(d["audio_base64"]), _el_words(d.get("alignment"))
+            except urllib.error.HTTPError as e:
+                msg = e.read().decode("utf-8", "ignore")
+                last = f"{e.code} {msg[:160]}"
+                if e.code == 429 and attempt < 2:  # ضغط مؤقت: ننتظر ونعيد
+                    time.sleep(float(e.headers.get("retry-after") or 5))
+                    continue
+                if "quota_exceeded" in msg or e.code == 401:
+                    _state.update(el={"status": "quota" if "quota" in msg else "bad_key"}, el_checked=time.time())
+                    raise VoiceUnavailable("ElevenLabs: " + ("خلص الرصيد الشهري" if "quota" in msg else "المفتاح مرفوض"))
+                bad[vid] = time.time()
+                break  # هذا الصوت مرفوض بهذه الخطة (مثلاً صوت من المكتبة بالخطة المجانية) — نجرب الصوت التالي
+    raise VoiceUnavailable("ElevenLabs رفض كل الأصوات: " + last)
+
+
 def _chatterbox(text, slot, seed):
     ref = voice_sample(slot)
     if not ref:
@@ -240,6 +363,18 @@ def synth_lines(lines, engine, gender, voice_name, workdir, progress=lambda p, m
         if engine == "silent":
             dur = silence(f, max(1.6, len(text.split()) / 2.6))
             out.append({"file": f, "dur": dur, "words": align(text, None, dur), "score": None})
+            progress(i + 1, n)
+            continue
+        if engine == "elevenlabs":
+            # جملة وحدة بدون إعادة توليد — حتى ما نصرف الرصيد المجاني مرتين
+            raw, words = _elevenlabs(text, gender, voice_name)
+            dur = to_wav48(raw, f, trim_start=False)
+            score = None
+            if not words:
+                heard, words = transcribe(f)
+                if heard is not None:
+                    score = difflib.SequenceMatcher(None, _norm(text), _norm(heard)).ratio()
+            out.append({"file": f, "dur": dur, "words": align(text, words, dur), "score": score})
             progress(i + 1, n)
             continue
         slow = engine == "chatterbox" and chatterbox_mode() == "remote"

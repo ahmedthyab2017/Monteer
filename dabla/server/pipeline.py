@@ -82,15 +82,26 @@ def produce(job, project, opts):
         raise RuntimeError("ما أكو جمل بالسيناريو")
     engine = opts.get("engine", "groq")
     gender = "female" if opts.get("gender") == "female" else "male"
-    voice_name = opts.get("voiceName") or tts.GROQ_VOICES[gender][0]
+    voice_name = opts.get("voiceName") or ""
     if engine == "groq" and voice_name not in tts.GROQ_VOICES["male"] + tts.GROQ_VOICES["female"]:
         voice_name = tts.GROQ_VOICES[gender][0]
+    if engine == "elevenlabs" and voice_name not in [i for g in ("male", "female") for i, _ in tts.el_voices(g)]:
+        voice_name = ""
 
     # 1) الصوت
     t0 = time.time()
     job.set(stage="voice", pct=5, msg="أولّد التعليق الصوتي جملة جملة…")
-    clips = tts.synth_lines(lines, engine, gender, voice_name, W,
-                            lambda i, n: job.set(pct=5 + int(40 * i / n), msg=f"الصوت: جملة {i} من {n}"))
+    prog = lambda i, n: job.set(pct=5 + int(40 * i / n), msg=f"الصوت: جملة {i} من {n}")
+    try:
+        clips = tts.synth_lines(lines, engine, gender, voice_name, W, prog)
+    except tts.VoiceUnavailable as e:
+        # ElevenLabs ما يگدر يكمل (رصيد/مفتاح) — نعيد الصوت كامل بمحرك مجاني حتى ما يختلط صوتين بنفس الفيديو
+        eng = tts.engines()
+        engine = next((k for k in ("chatterbox", "groq", "silent") if eng.get(k, {}).get("ok")), "silent")
+        voice_name = tts.GROQ_VOICES[gender][0]
+        job.set(msg=f"{e} — أكمل بمحرك مجاني بديل…", fallback=engine)
+        open(log, "a").write(f"voice fallback: {e} -> {engine}\n")
+        clips = tts.synth_lines(lines, engine, gender, voice_name, W, prog)
     T["voice"] = round(time.time() - t0, 1)
 
     # 2) الخط الزمني (نفس منطق الصفحة)
@@ -168,7 +179,7 @@ def produce(job, project, opts):
     T["mix"] = round(time.time() - t0, 1)
     scores = [c["score"] for c in clips if c["score"] is not None]
     job.set(stage="done", pct=100, msg="جاهز ✓", duration=round(total, 1), timings=T,
-            voice_quality=round(sum(scores) / len(scores), 2) if scores else None, engine=engine, voice=voice_name if engine == "groq" else gender)
+            voice_quality=round(sum(scores) / len(scores), 2) if scores else None, engine=engine, voice=voice_name if engine in ("groq", "elevenlabs") and voice_name else gender)
 
 
 def produce_media(job, project, opts):

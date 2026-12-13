@@ -135,16 +135,17 @@ function renderPlan() { const root = $('weekGrid'); root.innerHTML = ''; let tot
   $('planDone').textContent = done + '/' + total; $('planProgress').style.width = (done / total * 100) + '%'; $('statTasks').textContent = Math.round(done / total * 100) + '%'; }
 
 /* ── الصوت والإنتاج ── */
-let ENG = 'groq', GENDER = 'male';
+let ENG = 'elevenlabs', GENDER = 'male';
 function syncGender() { GENDER = PJ.voice === 'عراقية نسائية' ? 'female' : 'male'; renderVoices(); }
 async function loadConfig() { try { CFG = await api('/config'); renderEngines(); } catch (e) { $('engines').innerHTML = '<p class="muted">تعذّر الاتصال بالخادم.</p>'; } }
 function renderEngines() {
   const root = $('engines'); root.innerHTML = ''; const E = CFG.engines;
-  if (!E[ENG] || !E[ENG].ok) ENG = ['chatterbox', 'groq', 'silent'].find(k => E[k] && E[k].ok) || 'silent';
+  if (!E[ENG] || !E[ENG].ok) ENG = ['elevenlabs', 'chatterbox', 'groq', 'silent'].find(k => E[k] && E[k].ok) || 'silent';
   Object.entries(E).forEach(([k, e]) => {
     const b = document.createElement('button'); b.className = 'engine' + (k === ENG ? ' active' : '') + (e.ok ? '' : ' off'); b.disabled = !e.ok && k !== 'chatterbox';
     let why = ''; if (k === 'groq' && !e.ok) why = e.status === 'terms' ? 'يحتاج قبول الشروط مرة وحدة بحساب Groq' : e.status === 'no_key' ? 'ما أكو مفتاح Groq' : 'غير متاح حالياً';
     if (k === 'chatterbox' && !e.ok) why = e.worker === 'down' ? 'خادم الصوت متوقف حالياً' : e.mode ? 'ارفع عينة صوت (رجالي أو نسائي) أدناه' : 'يحتاج خادم صوت منفصل (TTS_URL) — شوف التعليمات';
+    if (k === 'elevenlabs') why = e.ok ? (e.left != null ? 'باقي ' + e.left.toLocaleString('ar') + ' حرف هذا الشهر' : '') : e.status === 'no_key' ? 'ضيف مفتاح ElevenLabs بإعدادات الاستضافة' : e.status === 'quota' ? 'خلص الرصيد الشهري — يتجدد الشهر الجاي' : e.status === 'bad_key' ? 'المفتاح مرفوض — تأكد منه' : 'غير متاح حالياً';
     if (k === 'chatterbox' && e.ok) why = (e.worker === 'loading' ? 'الخادم يحمّل النموذج (دقيقة أو دقيقتين) · ' : '') + 'العينات: ' + (e.samples.male ? 'رجالي ✓ ' : '') + (e.samples.female ? 'نسائي ✓' : '') + ' · ≈ دقيقة لكل جملة';
     b.innerHTML = `<b>${e.label}</b><small>${e.cost}${why ? ' · ' + why : ''}</small>`;
     b.onclick = () => { if (!e.ok && k !== 'chatterbox') return; ENG = k; renderEngines(); };
@@ -155,9 +156,10 @@ function renderEngines() {
   renderVoices();
 }
 function renderVoices() {
-  const sel = $('voiceName'); if (!CFG) return; sel.innerHTML = ''; const g = CFG.engines.groq.voices[GENDER] || [];
-  $('voiceNameBox').style.display = ENG === 'groq' ? '' : 'none';
-  g.forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = v + (GENDER === 'male' ? ' · رجالي' : ' · نسائي'); sel.append(o); });
+  const sel = $('voiceName'); if (!CFG) return; sel.innerHTML = '';
+  const g = ENG === 'elevenlabs' ? ((CFG.engines.elevenlabs || {}).voices || {})[GENDER] || [] : CFG.engines.groq.voices[GENDER] || [];
+  $('voiceNameBox').style.display = ENG === 'groq' || ENG === 'elevenlabs' ? '' : 'none';
+  g.forEach(v => { const o = document.createElement('option'); o.value = v.id || v; o.textContent = v.name || (v + (GENDER === 'male' ? ' · رجالي' : ' · نسائي')); sel.append(o); });
   document.querySelectorAll('#genderChips .choice').forEach(b => b.classList.toggle('active', b.dataset.value === GENDER));
 }
 document.querySelectorAll('#genderChips .choice').forEach(b => b.onclick = () => { GENDER = b.dataset.value; renderVoices(); });

@@ -164,6 +164,10 @@ async def render(req: Request):
     opts = b.get("opts") or {}
     eng = tts.engines()
     e = opts.get("engine", "groq")
+    if e == "elevenlabs" and not eng[e]["ok"]:
+        # مفتاح ElevenLabs ناقص أو الرصيد خلص: نكمل بأول محرك مجاني جاهز بدل ما نوقف
+        e = next((k for k in ("chatterbox", "groq", "silent") if eng[k]["ok"]), "silent")
+        opts["engine"] = e
     if e not in eng or not eng[e]["ok"]:
         raise HTTPException(400, f"محرك الصوت «{e}» غير جاهز")
     jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
