@@ -3,7 +3,8 @@ import json, os, queue, re, shutil, subprocess, threading, time, traceback, uuid
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from . import llm, media, pipeline, seal, tts
+import hmac
+from . import llm, media, pipeline, seal, trend, tts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.environ.get("DABLA_DATA", os.path.join(ROOT, "data"))
@@ -14,6 +15,9 @@ MEDIA = os.path.join(DATA, "media")
 for d in (JOBS, UPL, MEDIA, os.path.join(DATA, "voices")):
     os.makedirs(d, exist_ok=True)
 PASSWORD = os.environ.get("DABLA_PASSWORD", "")
+# مفتاح ربط القنّاص (خادم لخادم). منفصل عن كلمة مرور التطبيق حتى يتغيّر واحد بدون الثاني.
+LINK_KEY = os.environ.get("MONTEER_LINK_KEY", "")
+TREND_KEEP_DAYS = float(os.environ.get("DABLA_TREND_KEEP_DAYS", "10"))
 KEEP_DAYS = float(os.environ.get("DABLA_KEEP_DAYS", "3"))
 
 app = FastAPI(title="Dabla")
@@ -26,7 +30,9 @@ async def auth(request: Request, call_next):
         p = p[len("/dabla"):]
     if PASSWORD and p.startswith("/api/") and p not in ("/api/ping",):
         k = request.headers.get("x-key") or request.query_params.get("k")
-        if k != PASSWORD:
+        lk = request.headers.get("x-link-key") or ""
+        linked = bool(LINK_KEY) and len(LINK_KEY) >= 24 and hmac.compare_digest(lk.encode(), LINK_KEY.encode())
+        if k != PASSWORD and not linked:
             return JSONResponse({"error": "كلمة السر غير صحيحة"}, status_code=401)
     return await call_next(request)
 
@@ -65,6 +71,8 @@ def worker():
                 job.set(stage="start", pct=2, msg="بدأ الإنتاج…", started=time.time())
                 if project.get("mode") == "media":
                     pipeline.produce_media(job, project, opts)
+                elif project.get("mode") == "trend":
+                    trend.produce_trend(job, project, opts, pipeline, tts)
                 else:
                     pipeline.produce(job, project, opts)
             except Exception as e:
@@ -87,7 +95,10 @@ def cleaner():
         cut = time.time() - KEEP_DAYS * 86400
         for d in [os.path.join(JOBS, x) for x in os.listdir(JOBS)] + [os.path.join(MEDIA, x) for x in os.listdir(MEDIA)]:
             p = d
-            if os.path.isdir(p) and os.path.getmtime(p) < cut:
+            c = cut
+            if os.path.exists(os.path.join(p, "trend")):  # فيديوهات القنّاص تنتظر مراجعة صاحبها
+                c = time.time() - TREND_KEEP_DAYS * 86400
+            if os.path.isdir(p) and os.path.getmtime(p) < c:
                 shutil.rmtree(p, ignore_errors=True)
         time.sleep(3600)
 
@@ -141,6 +152,13 @@ async def el_restore(req: Request):
         return dict(_el_info(), restored=False, invalid=True)
     tts.save_el_key(key)
     return dict(_el_info(force=True), restored=True)
+
+
+@app.get("/api/settings/elevenlabs/sealed")
+def el_sealed():
+    """نسخة مشفّرة من المفتاح يحتفظ بيها القنّاص (ما يگدر يفتحها) ويرجّعها بعد كل نشر جديد لمونتير."""
+    k = tts._el_key()
+    return {"sealed": seal.seal(k) if k else None}
 
 
 @app.post("/api/settings/elevenlabs/test")
@@ -223,6 +241,33 @@ async def render(req: Request):
     os.makedirs(job.dir)
     job.set(stage="queued", pct=0, msg="بالطابور…", created=time.time(), title=project.get("title", ""), caption=project.get("caption", ""))
     Q.put((jid, project, opts))
+    return {"id": jid}
+
+
+# ── من الترند (القنّاص) ─────────────────────────────────
+@app.post("/api/trend-job")
+async def trend_job(req: Request):
+    b = await req.json()
+    src, topic = b.get("source") or {}, b.get("topic") or {}
+    if not str(src.get("title") or "").strip():
+        raise HTTPException(400, "ناقص عنوان الفيديو المنتشر")
+    if not os.environ.get("GROQ_API_KEY"):
+        raise HTTPException(400, "التحليل يحتاج GROQ_API_KEY")
+    clean_src = {
+        "title": str(src.get("title"))[:300], "description": str(src.get("description") or "")[:1500],
+        "channelTitle": str(src.get("channelTitle") or "")[:120], "views": int(src.get("views") or 0), "likes": int(src.get("likes") or 0),
+        "comments": int(src.get("comments") or 0), "durationSec": src.get("durationSec"), "publishedAt": str(src.get("publishedAt") or "")[:40],
+        "topComments": [str(c)[:200] for c in (src.get("topComments") or [])][:12],
+    }
+    project = {"mode": "trend", "source": clean_src,
+               "topic": {"name": str(topic.get("name") or "")[:40], "kind": topic.get("kind") if topic.get("kind") in ("dental", "religious", "general") else "general"},
+               "handle": str(b.get("handle") or "")[:60], "duration": 45 if int(b.get("duration") or 45) not in (30, 45, 60) else int(b.get("duration") or 45)}
+    jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+    job = Job(jid)
+    os.makedirs(job.dir)
+    open(os.path.join(job.dir, "trend"), "w").close()
+    job.set(stage="queued", pct=0, msg="بالطابور…", created=time.time(), title="", source_title=clean_src["title"], trend=True)
+    Q.put((jid, project, {}))
     return {"id": jid}
 
 

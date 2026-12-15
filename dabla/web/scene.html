@@ -11,7 +11,7 @@ canvas{display:block;width:100vw;height:100vh;object-fit:contain}
 <script>
 const W=1080,H=1920,CV=document.getElementById('cv'),X=CV.getContext('2d');
 const EMO='"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif';
-let PJ=null, TL=null, BG=null;   // المشروع، الخط الزمني، صورة الخلفية
+let PJ=null, TL=null, BG=null, PH=[];   // المشروع، الخط الزمني، صورة الخلفية، صور المشاهد
 const OUTRO=2.6;
 
 /* ── أساليب الصورة ── */
@@ -20,6 +20,8 @@ const STYLES={
  'رسوم توضيحية':{bg:['#1F3160','#14213D'],acc:'#F2C230',ink:'#F5F7FA',mut:'#9AA6C0',card:'rgba(255,255,255,.08)',good:'#3CCB7F',bad:'#E5484D',grid:true,bounce:1},
  'كرتون':{bg:['#2B1B4F','#141033'],acc:'#FFD23F',ink:'#FFFFFF',mut:'#C9C2E8',card:'rgba(255,255,255,.12)',good:'#4ADE80',bad:'#FB7185',dots:true,bounce:1.6},
  'نصوص متحركة':{bg:['#111111','#000000'],acc:'#FF5D66',ink:'#FFFFFF',mut:'#9CA3AF',card:'rgba(255,255,255,.06)',good:'#80D9C1',bad:'#FF5D66',kinetic:true,bounce:.8},
+ // صورة حقيقية لكل مشهد (من القنّاص): حركة كاميرا بطيئة + تعتيم حتى يبقى النص واضح
+ 'صور حقيقية':{bg:['#10141B','#05070A'],acc:'#FFC94A',ink:'#FFFFFF',mut:'#DCE1EA',card:'rgba(8,10,16,.70)',good:'#3CCB7F',bad:'#FF5D66',photo:true,bounce:.7},
 };
 let ST=STYLES['رسوم توضيحية'];
 
@@ -40,8 +42,20 @@ function mark(x,y,k,ok){pop(k,()=>{X.fillStyle=ok?ST.good:ST.bad;X.beginPath();X
 let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;const P=[];for(let i=0;i<60;i++)P.push([rnd(),rnd(),rnd(),rnd()]);
 
 /* ── الخلفية ── */
+function photoAt(i,t,alpha){const im=PH[i];if(!im||!im.complete||!im.naturalWidth||alpha<=0)return;const sc=TL.scenes[i];const nxt=TL.scenes[i+1];
+  const s0=sc.s-.3,s1=(nxt?nxt.s:TL.total)+.3;const k=cl((t-s0)/Math.max(1,s1-s0));const z=1.02+.09*k;const dir=i%2?1:-1;
+  const base=Math.max(W/im.naturalWidth,H/im.naturalHeight);const w=im.naturalWidth*base*z,h=im.naturalHeight*base*z;
+  X.save();X.globalAlpha*=alpha;X.drawImage(im,(W-w)/2+dir*(k-.5)*40,(H-h)/2-(k-.5)*30,w,h);X.restore();}
+function photos(t){if(!TL||!PH.length)return false;let cur=0;TL.scenes.forEach((s,i)=>{if(t>=s.s-.35)cur=i;});if(!PH[cur]&&!PH.slice(0,cur).some(Boolean))return false;
+  let base=cur;while(base>0&&!PH[base])base--;const a=cl((t-(TL.scenes[base].s-.35))/.5);
+  if(a<1){let prev=base-1;while(prev>=0&&!PH[prev])prev--;if(prev>=0)photoAt(prev,t,1);}
+  photoAt(base,t,prev_ok(base)?a:1);
+  const v=X.createLinearGradient(0,0,0,H);v.addColorStop(0,'rgba(0,0,0,.55)');v.addColorStop(.2,'rgba(0,0,0,.18)');v.addColorStop(.55,'rgba(0,0,0,.28)');v.addColorStop(.78,'rgba(0,0,0,.72)');v.addColorStop(1,'rgba(0,0,0,.9)');
+  X.fillStyle=v;X.fillRect(0,0,W,H);return true;}
+function prev_ok(i){for(let j=i-1;j>=0;j--)if(PH[j])return true;return false;}
 function background(t){
   const g=X.createLinearGradient(0,0,0,H);g.addColorStop(0,ST.bg[0]);g.addColorStop(1,ST.bg[1]);X.fillStyle=g;X.fillRect(0,0,W,H);
+  if(ST.photo&&photos(t))return;
   if(BG&&BG.complete&&BG.naturalWidth){const s=Math.max(W/BG.naturalWidth,H/BG.naturalHeight)*(1.08+0.04*Math.sin(t*.15));const w=BG.naturalWidth*s,h=BG.naturalHeight*s;
     X.save();X.globalAlpha=.42;X.drawImage(BG,(W-w)/2+Math.sin(t*.1)*20,(H-h)/2,w,h);X.restore();
     const v=X.createLinearGradient(0,0,0,H);v.addColorStop(0,'rgba(0,0,0,.35)');v.addColorStop(.5,'rgba(0,0,0,.15)');v.addColorStop(1,'rgba(0,0,0,.75)');X.fillStyle=v;X.fillRect(0,0,W,H);}
@@ -49,7 +63,9 @@ function background(t){
   if(ST.dots){for(let i=0;i<18;i++){const p=P[i];X.fillStyle=`rgba(255,255,255,${.04+.05*p[2]})`;X.beginPath();X.arc((p[0]*W+t*20*(p[3]-.5))%W,(p[1]*H+t*15)%H,20+p[2]*60,0,7);X.fill();}}
   if(ST.grain){const r=X.createRadialGradient(W/2,H*.42,200,W/2,H*.45,1200);r.addColorStop(0,'rgba(255,220,170,.10)');r.addColorStop(1,'rgba(0,0,0,.5)');X.fillStyle=r;X.fillRect(0,0,W,H);}
 }
-function brand(t){X.save();X.globalAlpha=.9;rr(W/2-150,96,300,74,37);X.fillStyle='rgba(255,255,255,.08)';X.fill();txt('دَبْلَة',W/2+40,134,40,ST.ink,900);
+function brand(t){if(PJ&&PJ.brand){X.save();X.font='800 40px T';const bw=Math.min(860,X.measureText(PJ.brand).width+120);rr(W/2-bw/2,96,bw,74,37);X.fillStyle='rgba(8,10,16,.55)';X.fill();
+    X.fillStyle=ST.acc;X.beginPath();X.arc(W/2+bw/2-40,133,10,0,7);X.fill();fitTxt(PJ.brand,W/2-10,134,40,ST.ink,bw-110,800);X.restore();return;}
+  X.save();X.globalAlpha=.9;rr(W/2-150,96,300,74,37);X.fillStyle='rgba(255,255,255,.08)';X.fill();txt('دَبْلَة',W/2+40,134,40,ST.ink,900);
   rr(W/2-120,108,50,50,14);X.fillStyle=ST.acc;X.fill();txt('د',W/2-95,134,36,'#111',900);X.restore();}
 
 /* ── قوالب المشاهد ── */
@@ -112,11 +128,15 @@ function buildTL(pj){const scenes=[];let t=.3;
   const voEnd=scenes.length?scenes[scenes.length-1].e+.3:1;return{scenes,voEnd,total:voEnd+OUTRO};}
 
 window.setProject=(pj)=>{PJ=pj;ST=STYLES[pj.style]||STYLES['رسوم توضيحية'];TL=buildTL(pj);window.TOTAL=TL.total;
-  if(pj.bg){BG=new Image();BG.src=pj.bg;}else BG=null;return new Promise(r=>{if(!BG)return r(TL.total);BG.onload=BG.onerror=()=>r(TL.total);});};
+  if(pj.bg){BG=new Image();BG.src=pj.bg;}else BG=null;
+  PH=(pj.lines||[]).map(ln=>{if(!ln.photo)return null;const im=new Image();im.src=ln.photo;return im;});
+  const wait=im=>new Promise(r=>{if(!im||im.complete)return r();im.onload=im.onerror=()=>r();});
+  return Promise.all([wait(BG),...PH.map(wait)]).then(()=>{PH=PH.map(im=>im&&im.naturalWidth?im:null);return TL.total;});};
 window.sceneStarts=()=>TL.scenes.map(s=>({s:s.s,e:s.e,n:(s.scene.items||[]).length,type:s.scene.type}));
 window.draw=(t)=>{X.clearRect(0,0,W,H);background(t);if(!TL)return;
   if(t<TL.voEnd+.2){brand(t);TL.scenes.forEach((sc,i)=>{const nxt=TL.scenes[i+1];const end=nxt?nxt.s:TL.voEnd+.2;if(t<sc.s-.3||t>end)return;
       const a=Math.min(eo(prog(t,sc.s-.3,.4)),1-prog(t,end-.3,.3));if(a<=0)return;X.save();X.globalAlpha=a;
+      if(ST.photo&&PH[i]){const r=X.createRadialGradient(W/2,CY-40,80,W/2,CY-40,620);r.addColorStop(0,'rgba(0,0,0,.42)');r.addColorStop(1,'rgba(0,0,0,0)');X.fillStyle=r;X.fillRect(0,CY-700,W,1300);}
       try{if(ST.kinetic)kinetic(sc,t);else(R[sc.scene.type]||R.fact)(sc,t,t-sc.s);}catch(e){console.error('scene',i,e.message);}X.restore();});
     caption(t);}
   outro(t);};
