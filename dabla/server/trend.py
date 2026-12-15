@@ -28,6 +28,7 @@ KIND_RULES = {
     "dental": """- موضوع طب أسنان: معلومات صحيحة ومتفق عليها علمياً فقط. لا تشخيص، لا أسماء أدوية بجرعات، لا أسماء شركات أو منتجات، لا أسعار.
 - إذا ذكرت أعراض أو مشكلة، انصح بمراجعة طبيب الأسنان بدون تخويف.
 - لا تبالغ ولا تعد بنتائج.
+- السؤال بأول جملة لازم جوابه الصحيح علمياً يكون واضح من الفيديو، ولا تطرح معلومة غلط حتى بصيغة سؤال.
 - لا تنصح بوصفات بيتية للتبييض أو العلاج (بيكنج صودا، ليمون، فحم، خل، زيوت)، لأنها ممكن تضر المينا. التبييض والعلاج عند طبيب الأسنان.""",
     "religious": """- موضوع ديني: لا تكتب نص أي آية قرآنية أو حديث نبوي حرفياً أبداً (حتى ما يطلع خطأ بالنص)، تكلم عن المعنى بأسلوب «ربنا يذكّرنا…» أو «النبي ﷺ علّمنا…» فقط إذا المعنى مشهور وثابت.
 - لا فتاوى ولا أحكام فقهية خلافية، لا طائفية، لا تكفير، لا قصص مكذوبة أو إسرائيليات. احترام كامل.
@@ -51,6 +52,7 @@ SCRIPT = """أنت كاتب سيناريو محترف لفيديوهات شور�
 - عدد الجمل {n} بالضبط. كل جملة 7-15 كلمة وأقل من 160 حرف، فكرة وحدة، الأرقام تنكتب حروف، بدون رموز أو إيموجي داخل النص.
 - الجملة الأولى خطّاف قوي بأول ثانيتين (سؤال يحيّر أو معلومة مفاجئة صحيحة). الأخيرة دعوة لطيفة للمتابعة أو التعليق.
 - ممنوع تماماً الإحصائيات والنسب والأرقام مثل «ثلاثة من كل عشرة» أو «تسعين بالمية»، لأنها تحتاج مصدر.
+- القناة لجمهور عربي محافظ: لا كحول ولا نبيذ ولا تدخين كشي عادي، ولا إيموجي مشروبات كحولية.
 {rules}
 - hot: كلمة أو كلمتين موجودة حرفياً بالجملة.
 - img: صورة الخلفية لهذه الجملة. اختر حرفياً كلمة وحدة من هذه القائمة فقط: {words}. نوّع ولا تكرر نفس الكلمة لأكثر من جملتين.
@@ -126,6 +128,7 @@ def write_script(analysis, topic, duration=45, voice="عراقي رجالي"):
             ln["text"] = EMOJI.sub("", str(ln.get("text", ""))).strip()
             if isinstance(ln.get("scene"), dict) and ln["scene"].get("type") == "number":
                 ln["scene"] = {"type": "fact", "emoji": "💡", "title": ln["scene"].get("label") or ""}
+            _clean_scene(ln)
             sc_ = ln.get("scene") if isinstance(ln.get("scene"), dict) else None
             if sc_ is not None and "title" in sc_ and META_TITLE.search(str(sc_.get("title") or "")):
                 hot = [h for h in (ln.get("hot") or []) if isinstance(h, str) and h.strip()]
@@ -145,6 +148,29 @@ def write_script(analysis, topic, duration=45, voice="عراقي رجالي"):
     return out
 
 
+HARAM = re.compile("[\U0001F377\U0001F37A\U0001F37B\U0001F942\U0001F378\U0001F379\U0001F943\U0001F37E]|نبيذ|خمر|خمور|بيرة|كحول|ويسكي|فودكا|شمبانيا")
+
+
+def _clean_scene(ln):
+    """نشيل أي عنصر مشهد بيه كحول (إيموجي أو كلمة)، ونشيله من نص الجملة."""
+    sc = ln.get("scene")
+    if not isinstance(sc, dict):
+        return
+    for key in ("items",):
+        if isinstance(sc.get(key), list):
+            sc[key] = [it for it in sc[key] if not HARAM.search(json.dumps(it, ensure_ascii=False))]
+            if not sc[key]:
+                ln["scene"] = {"type": "fact", "emoji": "💡", "title": " ".join(ln.get("text", "").split()[:4])}
+                return
+    for key in ("emoji", "title", "sub"):
+        if isinstance(sc.get(key), str) and HARAM.search(sc[key]):
+            sc[key] = "💡" if key == "emoji" else ""
+    for side in ("left", "right"):
+        if isinstance(sc.get(side), dict) and HARAM.search(json.dumps(sc[side], ensure_ascii=False)):
+            ln["scene"] = {"type": "fact", "emoji": "💡", "title": " ".join(ln.get("text", "").split()[:4])}
+            return
+
+
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
 
 
@@ -156,6 +182,17 @@ def _get(url, timeout=30, limit=None):
 # كلمات احتياط تجيب نتائج نظيفة دائماً (جرّبناها)، حتى ما يبقى مشهد بلا صورة
 FALLBACK_PHOTO = {"dental": ["dentist", "toothbrush", "smile"], "religious": ["night sky", "stars", "clouds"],
                   "general": ["smile", "night sky", "clouds"]}
+
+
+def _saturation(path):
+    """متوسط تشبّع الألوان (0-255). الصور الرمادية تطلع قريبة من الصفر."""
+    try:
+        r = subprocess.run(["ffmpeg", "-v", "info", "-i", path, "-vf", "scale=200:-2,signalstats,metadata=print:key=lavfi.signalstats.SATAVG",
+                            "-f", "null", "-"], capture_output=True, text=True, timeout=30)
+        m = re.findall(r"SATAVG=([\d.]+)", r.stderr + r.stdout)
+        return float(m[-1]) if m else 255.0
+    except Exception:
+        return 255.0
 
 
 def find_photo(query, dest, used, kind):
@@ -187,6 +224,9 @@ def find_photo(query, dest, used, kind):
                                 "scale=1188:2112:force_original_aspect_ratio=increase,crop=1188:2112,unsharp=5:5:0.4", "-q:v", "3", dest])
             os.remove(raw)
             if r.returncode or not os.path.exists(dest):
+                continue
+            if _saturation(dest) < 9:  # صورة أبيض وأسود أو أرشيفية قديمة: ما تناسب فيديو حديث
+                os.remove(dest)
                 continue
             used.add(x.get("id"))
             return {"id": x.get("id"), "license": (x.get("license") or "").lower(), "version": x.get("license_version") or "", "creator": (x.get("creator") or "")[:60],
