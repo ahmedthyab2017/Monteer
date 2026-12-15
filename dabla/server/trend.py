@@ -20,7 +20,9 @@ PHOTO_WORDS = {
                   "clouds", "rain", "mountains", "ocean", "river", "forest", "lantern", "candle", "prayer beads", "dates fruit", "old book", "road"],
 }
 PHOTO_WORDS["general"] = sorted(set(PHOTO_WORDS["dental"] + PHOTO_WORDS["religious"] + ["city", "office", "laptop", "phone", "kitchen", "school", "books"]))
-BAD_PHOTO = re.compile(r"vintage|illustration|engraving|painting|drawing|poster|cartoon|diagram|chart|infographic|logo|sign|text|map|sculpture|statue|museum|mouse|mice|rat|x-ray|surgery|blood", re.I)
+BAD_PHOTO = re.compile(r"vintage|illustration|engraving|painting|drawing|poster|cartoon|diagram|chart|infographic|logo|sign|text|map|sculpture|statue|museum|mouse|mice|rat|x-ray|surgery|blood|building|exterior|facade|street|shop|store|billboard|banner", re.I)
+# عنوان مشهد يوصف المشهد بدل ما يقول الفكرة (مثل «سؤال جذاب») ما ينعرض
+META_TITLE = re.compile(r"^\s*(سؤال|جذاب|خطاف|عنوان|نص قصير|فكرة|نصيحة|تحذير|معلومة|hook|title|\.\.\.)(\s+(جذاب|مهمة|مهم|قصير|سريعة))?\s*$|^\s*\.*\s*$", re.I)
 
 KIND_RULES = {
     "dental": """- موضوع طب أسنان: معلومات صحيحة ومتفق عليها علمياً فقط. لا تشخيص، لا أسماء أدوية بجرعات، لا أسماء شركات أو منتجات، لا أسعار.
@@ -53,7 +55,7 @@ SCRIPT = """أنت كاتب سيناريو محترف لفيديوهات شور�
 - img: صورة الخلفية لهذه الجملة. اختر حرفياً كلمة وحدة من هذه القائمة فقط: {words}. نوّع ولا تكرر نفس الكلمة لأكثر من جملتين.
 - hashtags: 3 إلى 5 بالعربي، وآخرها #Shorts.
 - scene لكل جملة واحد من الأنواع التالية، ونوّع ولا تكرر نفس النوع مرتين ورا بعض:
- {{"type":"hook","emoji":"🤔","title":"نص قصير"}}
+ {{"type":"hook","emoji":"🤔","title":"الفكرة نفسها بكلمات قليلة"}}
  {{"type":"icons","items":[{{"emoji":"☕","label":"كلمة"}}]}}   (2-4 عناصر)
  {{"type":"compare","left":{{"emoji":"❌","label":"..."}},"right":{{"emoji":"✅","label":"..."}}}}
  {{"type":"list","items":[{{"text":"...","ok":true}}]}}   (2-4 عناصر. ok=false فقط للشي الغلط أو اللي لازم نتجنبه. إذا القائمة أسباب أو نصائح فكلها ok=true)
@@ -61,6 +63,7 @@ SCRIPT = """أنت كاتب سيناريو محترف لفيديوهات شور�
  {{"type":"warning","emoji":"⚠️","title":"..."}}
  {{"type":"fact","emoji":"💡","title":"..."}}
  {{"type":"cta","emoji":"👇","title":"...","sub":"..."}}
+- title بأي مشهد هو المعنى نفسه من الجملة (مثل «ابتسامة أحلى؟» أو «القهوة تصبغ الأسنان»)، وممنوع يكون وصف للمشهد مثل «سؤال جذاب» أو «نصيحة» أو «عنوان».
 - النصوص داخل المشاهد قصيرة جداً (1-4 كلمات للعناصر، حتى 6 كلمات للعناوين)، ولازم تتفق مع الجملة. اختر إيموجي يعبّر فعلاً عن المعنى."""
 
 REVIEW = """أنت مراجع {who} دقيق. هذا سيناريو فيديو قصير بالـJSON. صحّح أي معلومة غلط أو مبالغة أو ناقصة بشكل يضلل،
@@ -122,6 +125,10 @@ def write_script(analysis, topic, duration=45, voice="عراقي رجالي"):
             ln["text"] = EMOJI.sub("", str(ln.get("text", ""))).strip()
             if isinstance(ln.get("scene"), dict) and ln["scene"].get("type") == "number":
                 ln["scene"] = {"type": "fact", "emoji": "💡", "title": ln["scene"].get("label") or ""}
+            sc_ = ln.get("scene") if isinstance(ln.get("scene"), dict) else None
+            if sc_ is not None and "title" in sc_ and META_TITLE.search(str(sc_.get("title") or "")):
+                hot = [h for h in (ln.get("hot") or []) if isinstance(h, str) and h.strip()]
+                sc_["title"] = hot[0] if hot else " ".join(ln["text"].split()[:4])
     out = llm._clean(j, n)
     imgs = [str(ln.get("img") or "").strip().lower() for ln in j["lines"]]
     allowed = PHOTO_WORDS[kind]
@@ -155,11 +162,13 @@ def find_photo(query, dest, used, kind):
     نقبل الصورة بس إذا عنوانها أو وسومها فيها كلمة البحث، ومو رسم قديم أو صورة بيها كتابة."""
     if not query:
         return None
-    params = {"q": query, "license": "cc0,pdm", "source": "stocksnap,rawpixel,wikimedia", "page_size": 20, "mature": "false"}
-    try:
-        res = json.loads(_get("https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(params))).get("results") or []
-    except Exception:
-        return None
+    res = []
+    for src in ("stocksnap,rawpixel", "wikimedia"):  # صور الستوك النظيفة أول، وويكيميديا احتياط
+        params = {"q": query, "license": "cc0,pdm", "source": src, "page_size": 20, "mature": "false"}
+        try:
+            res += json.loads(_get("https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(params))).get("results") or []
+        except Exception:
+            pass
     words = [w for w in query.lower().split() if len(w) > 2]
     for x in res:
         url, w, h = x.get("url") or "", x.get("width") or 0, x.get("height") or 0
