@@ -289,6 +289,41 @@ def align(text, words, dur):
     return [{"s": round(s, 3), "e": round(e, 3)} for s, e in t]
 
 
+# ── اللفظ ────────────────────────────────────────────────
+# كلمات يقراها ElevenLabs غلط بدون تشكيل (مثلاً «تبييض» تطلع «تبيض»). نشكّلها بنص الصوت بس؛
+# الكابشن يبقى بدون تشكيل. نفس عدد الكلمات، فتوقيت الكلمات يبقى مضبوط.
+SAY_FIX = [
+    (r"تبييض", "تَبْيِيض"), (r"تجن+ّ?ب", "تَجَنَّب"), (r"أطعمة", "أَطْعِمَة"), (r"ملونة", "مُلَوَّنَة"), (r"ملون", "مُلَوَّن"),
+    (r"فرشاة", "فُرْشَاة"), (r"المينا\b", "المِينَا"), (r"مينا\b", "مِينَا"), (r"تصب+ّ?غات", "تَصَبُّغَات"), (r"تصب+ّ?غ", "تَصَبُّغ"),
+    (r"تسوس", "تَسَوُّس"), (r"اللثة", "اللِّثَة"), (r"لثة", "لِثَة"), (r"تقويم", "تَقْوِيم"), (r"حشوة", "حَشْوَة"), (r"حشوات", "حَشْوَات"),
+    (r"زراعة", "زِرَاعَة"), (r"ضرس", "ضِرْس"), (r"أضراس", "أَضْرَاس"), (r"خيط", "خَيْط"), (r"السجائر", "السَّجَائِر"),
+    (r"أشهر", "أَشْهُر"), (r"شهور", "شُهُور"), (r"حساسية", "حَسَّاسِيَّة"), (r"نزيف", "نَزِيف"), (r"العصب", "العَصَب"),
+    (r"ﷺ", "صَلَّى اللهُ عَلَيْهِ وَسَلَّم"), (r"رضي الله عنه", "رَضِيَ اللهُ عَنْه"), (r"سبحانه", "سُبْحَانَه"),
+]
+_SAY_RE = [(re.compile(a), b) for a, b in SAY_FIX]
+
+
+def speakable(text):
+    """نص الصوت: نفس الجملة مع تشكيل الكلمات اللي ينقرا لفظها غلط."""
+    out = []
+    for w in text.split():
+        for rx, rep in _SAY_RE:
+            if rx.search(w):
+                w = rx.sub(rep, w, count=1)
+                break
+        out.append(w)
+    return " ".join(out)
+
+
+def say_text(ln):
+    """الحقل say (إذا موجود ومطابق للجملة بعد حذف التشكيل) وإلا تشكيل تلقائي."""
+    text = ln["text"]
+    say = str(ln.get("say") or "").strip()
+    if say and _norm(say) == _norm(text):
+        return say
+    return speakable(text)
+
+
 # ── المحركات ─────────────────────────────────────────────
 def _groq_tts(text, voice):
     body = json.dumps({"model": "canopylabs/orpheus-arabic-saudi", "input": text[:199], "voice": voice, "response_format": "wav"}).encode()
@@ -404,14 +439,23 @@ def synth_lines(lines, engine, gender, voice_name, workdir, progress=lambda p, m
             continue
         if engine == "elevenlabs":
             # جملة وحدة بدون إعادة توليد — حتى ما نصرف الرصيد المجاني مرتين
-            raw, words = _elevenlabs(text, gender, voice_name)
+            say = say_text(ln)
+            raw, words = _elevenlabs(say, gender, voice_name)
             dur = to_wav48(raw, f, trim_start=False)
-            score = None
-            if not words:
-                heard, words = transcribe(f)
-                if heard is not None:
-                    score = difflib.SequenceMatcher(None, _norm(text), _norm(heard)).ratio()
-            out.append({"file": f, "dur": dur, "words": align(text, words, dur), "score": score})
+            # فحص اللفظ مجاناً (Groq Whisper): نسمع الجملة ونقارنها بالنص
+            heard, hw = transcribe(f)
+            score = difflib.SequenceMatcher(None, _norm(text), _norm(heard)).ratio() if heard is not None else None
+            if score is not None and score < 0.6:
+                # لفظ خربان فعلاً: نعيدها مرة وحدة بس، بتشكيل كامل للكلمات المعروفة
+                raw2, words2 = _elevenlabs(speakable(say), gender, voice_name)
+                f2 = f + ".2.wav"
+                dur2 = to_wav48(raw2, f2, trim_start=False)
+                heard2, hw2 = transcribe(f2)
+                s2 = difflib.SequenceMatcher(None, _norm(text), _norm(heard2)).ratio() if heard2 is not None else 0
+                if s2 > score:
+                    os.replace(f2, f)
+                    raw, words, dur, heard, hw, score = raw2, words2, dur2, heard2, hw2, s2
+            out.append({"file": f, "dur": dur, "words": align(text, words or hw, dur), "score": score, "heard": heard})
             progress(i + 1, n)
             continue
         slow = engine == "chatterbox" and chatterbox_mode() == "remote"

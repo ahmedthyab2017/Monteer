@@ -115,6 +115,8 @@ def produce(job, project, opts):
     for ln, c in zip(lines, clips):
         ln["t"] = {"s": round(cur, 3), "e": round(cur + c["dur"], 3), "words": [{"s": round(cur + w["s"], 3), "e": round(cur + w["e"], 3)} for w in c["words"]]}
         ln["score"] = c["score"]
+        if c.get("heard") is not None:
+            ln["heard"] = c["heard"]
         L += [f"file '{os.path.basename(c['file'])}'", "file 'gap.wav'"]
         cur += c["dur"] + GAP
     open(concat, "w").write("\n".join(L) + "\n")
