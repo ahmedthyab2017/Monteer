@@ -15,12 +15,12 @@ UA = {"User-Agent": "Monteer/1.0 (Dar Al-Ibdaa video studio)"}
 # لأن الكلمات الحرة رجّعت صور ما إلها علاقة (فاكهة، فئران مختبر، تماثيل).
 PHOTO_WORDS = {
     "dental": ["dentist", "dental clinic", "dental chair", "toothbrush", "toothpaste", "smile", "woman smiling", "child smiling",
-               "doctor", "fresh fruit", "water glass", "candy", "chocolate", "coffee", "soda", "milk", "vegetables", "family", "mirror", "clock"],
+               "doctor", "salad", "water glass", "candy", "chocolate", "coffee", "soda", "milk", "vegetables", "family", "mirror", "clock"],
     "religious": ["mosque", "mosque interior", "minaret", "night sky", "stars", "crescent moon", "desert", "sand dunes", "sunrise", "sunset",
                   "clouds", "rain", "mountains", "ocean", "river", "forest", "lantern", "candle", "prayer beads", "dates fruit", "old book", "road"],
 }
 PHOTO_WORDS["general"] = sorted(set(PHOTO_WORDS["dental"] + PHOTO_WORDS["religious"] + ["city", "office", "laptop", "kitchen", "school", "books"]))
-BAD_PHOTO = re.compile(r"\b(vintage|illustration|engraving|painting|drawing|poster|cartoon|diagram|chart|infographic|logo|sign|text|map|sculpture|statue|museum|mouse|mice|rat|x-ray|surgery|blood|building|exterior|facade|street|shop|store|billboard|banner|iphone|smartphone|lion|tiger|dog|cat|horse|shark|monkey|animal|wildlife|zoo|skull|halloween|zombie|vampire)s?\b", re.I)
+BAD_PHOTO = re.compile(r"\b(vintage|illustration|engraving|painting|drawing|poster|cartoon|diagram|chart|infographic|logo|sign|text|map|sculpture|statue|museum|mouse|mice|rat|x-ray|surgery|blood|building|exterior|facade|street|shop|store|billboard|banner|iphone|smartphone|lion|tiger|dog|cat|horse|shark|monkey|animal|wildlife|zoo|skull|halloween|zombie|vampire|wine|beer|alcohol|cocktail|whiskey|whisky|vodka|champagne|liquor|pub|bar|nightclub|party|bikini|swimsuit|lingerie|underwear|shirtless|kiss|beach|church|cathedral|cross|christmas|temple|buddha|cigarette|smoking)s?\b", re.I)
 # عنوان مشهد يوصف المشهد بدل ما يقول الفكرة (مثل «سؤال جذاب») ما ينعرض
 META_TITLE = re.compile(r"^\s*(سؤال|جذاب|خطاف|عنوان|نص قصير|فكرة|نصيحة|تحذير|معلومة|hook|title|\.\.\.)(\s+(جذاب|مهمة|مهم|قصير|سريعة))?\s*$|^\s*\.*\s*$", re.I)
 
