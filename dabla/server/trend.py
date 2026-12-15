@@ -14,20 +14,21 @@ UA = {"User-Agent": "Monteer/1.0 (Dar Al-Ibdaa video studio)"}
 # كلمات صور مجرّبة ترجع صور حقيقية واضحة من مكتبات الصور الحرة. الكاتب يختار منها بس،
 # لأن الكلمات الحرة رجّعت صور ما إلها علاقة (فاكهة، فئران مختبر، تماثيل).
 PHOTO_WORDS = {
-    "dental": ["dentist", "dental clinic", "dental chair", "toothbrush", "toothpaste", "smile", "teeth", "woman smiling", "child smiling",
-               "doctor", "apple", "water glass", "candy", "chocolate", "coffee", "soda", "milk", "vegetables", "family", "mirror", "clock"],
+    "dental": ["dentist", "dental clinic", "dental chair", "toothbrush", "toothpaste", "smile", "woman smiling", "child smiling",
+               "doctor", "fresh fruit", "water glass", "candy", "chocolate", "coffee", "soda", "milk", "vegetables", "family", "mirror", "clock"],
     "religious": ["mosque", "mosque interior", "minaret", "night sky", "stars", "crescent moon", "desert", "sand dunes", "sunrise", "sunset",
                   "clouds", "rain", "mountains", "ocean", "river", "forest", "lantern", "candle", "prayer beads", "dates fruit", "old book", "road"],
 }
-PHOTO_WORDS["general"] = sorted(set(PHOTO_WORDS["dental"] + PHOTO_WORDS["religious"] + ["city", "office", "laptop", "phone", "kitchen", "school", "books"]))
-BAD_PHOTO = re.compile(r"vintage|illustration|engraving|painting|drawing|poster|cartoon|diagram|chart|infographic|logo|sign|text|map|sculpture|statue|museum|mouse|mice|rat|x-ray|surgery|blood|building|exterior|facade|street|shop|store|billboard|banner", re.I)
+PHOTO_WORDS["general"] = sorted(set(PHOTO_WORDS["dental"] + PHOTO_WORDS["religious"] + ["city", "office", "laptop", "kitchen", "school", "books"]))
+BAD_PHOTO = re.compile(r"\b(vintage|illustration|engraving|painting|drawing|poster|cartoon|diagram|chart|infographic|logo|sign|text|map|sculpture|statue|museum|mouse|mice|rat|x-ray|surgery|blood|building|exterior|facade|street|shop|store|billboard|banner|iphone|smartphone|lion|tiger|dog|cat|horse|shark|monkey|animal|wildlife|zoo|skull|halloween|zombie|vampire)s?\b", re.I)
 # عنوان مشهد يوصف المشهد بدل ما يقول الفكرة (مثل «سؤال جذاب») ما ينعرض
 META_TITLE = re.compile(r"^\s*(سؤال|جذاب|خطاف|عنوان|نص قصير|فكرة|نصيحة|تحذير|معلومة|hook|title|\.\.\.)(\s+(جذاب|مهمة|مهم|قصير|سريعة))?\s*$|^\s*\.*\s*$", re.I)
 
 KIND_RULES = {
     "dental": """- موضوع طب أسنان: معلومات صحيحة ومتفق عليها علمياً فقط. لا تشخيص، لا أسماء أدوية بجرعات، لا أسماء شركات أو منتجات، لا أسعار.
 - إذا ذكرت أعراض أو مشكلة، انصح بمراجعة طبيب الأسنان بدون تخويف.
-- لا تبالغ ولا تعد بنتائج.""",
+- لا تبالغ ولا تعد بنتائج.
+- لا تنصح بوصفات بيتية للتبييض أو العلاج (بيكنج صودا، ليمون، فحم، خل، زيوت)، لأنها ممكن تضر المينا. التبييض والعلاج عند طبيب الأسنان.""",
     "religious": """- موضوع ديني: لا تكتب نص أي آية قرآنية أو حديث نبوي حرفياً أبداً (حتى ما يطلع خطأ بالنص)، تكلم عن المعنى بأسلوب «ربنا يذكّرنا…» أو «النبي ﷺ علّمنا…» فقط إذا المعنى مشهور وثابت.
 - لا فتاوى ولا أحكام فقهية خلافية، لا طائفية، لا تكفير، لا قصص مكذوبة أو إسرائيليات. احترام كامل.
 - خلي الكلام تذكير لطيف يرفع المعنويات ويقرّب للخير.""",
