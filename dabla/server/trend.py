@@ -11,6 +11,17 @@ from . import llm
 
 UA = {"User-Agent": "Monteer/1.0 (Dar Al-Ibdaa video studio)"}
 
+# كلمات صور مجرّبة ترجع صور حقيقية واضحة من مكتبات الصور الحرة. الكاتب يختار منها بس،
+# لأن الكلمات الحرة رجّعت صور ما إلها علاقة (فاكهة، فئران مختبر، تماثيل).
+PHOTO_WORDS = {
+    "dental": ["dentist", "dental clinic", "dental chair", "toothbrush", "toothpaste", "smile", "teeth", "woman smiling", "child smiling",
+               "doctor", "apple", "water glass", "candy", "chocolate", "coffee", "soda", "milk", "vegetables", "family", "mirror", "clock"],
+    "religious": ["mosque", "mosque interior", "minaret", "night sky", "stars", "crescent moon", "desert", "sand dunes", "sunrise", "sunset",
+                  "clouds", "rain", "mountains", "ocean", "river", "forest", "lantern", "candle", "prayer beads", "dates fruit", "old book", "road"],
+}
+PHOTO_WORDS["general"] = sorted(set(PHOTO_WORDS["dental"] + PHOTO_WORDS["religious"] + ["city", "office", "laptop", "phone", "kitchen", "school", "books"]))
+BAD_PHOTO = re.compile(r"vintage|illustration|engraving|painting|drawing|poster|cartoon|diagram|chart|infographic|logo|sign|text|map|sculpture|statue|museum|mouse|mice|rat|x-ray|surgery|blood", re.I)
+
 KIND_RULES = {
     "dental": """- موضوع طب أسنان: معلومات صحيحة ومتفق عليها علمياً فقط. لا تشخيص، لا أسماء أدوية بجرعات، لا أسماء شركات أو منتجات، لا أسعار.
 - إذا ذكرت أعراض أو مشكلة، انصح بمراجعة طبيب الأسنان بدون تخويف.
@@ -36,14 +47,14 @@ SCRIPT = """أنت كاتب سيناريو محترف لفيديوهات شور�
 قواعد صارمة:
 - عدد الجمل {n} بالضبط. كل جملة 7-15 كلمة وأقل من 160 حرف، فكرة وحدة، الأرقام تنكتب حروف، بدون رموز أو إيموجي داخل النص.
 - الجملة الأولى خطّاف قوي بأول ثانيتين (سؤال يحيّر أو معلومة مفاجئة صحيحة). الأخيرة دعوة لطيفة للمتابعة أو التعليق.
+- ممنوع تماماً الإحصائيات والنسب والأرقام مثل «ثلاثة من كل عشرة» أو «تسعين بالمية»، لأنها تحتاج مصدر.
 {rules}
 - hot: كلمة أو كلمتين موجودة حرفياً بالجملة.
-- img: كلمات إنجليزية بسيطة لصورة حقيقية تعبّر عن الجملة (مثلاً "dentist checkup", "toothbrush", "mosque sunrise", "family dinner", "desert stars"). بدون أسماء أشخاص. للديني: مساجد، طبيعة، سماء، مصاحف مغلقة، أيدي تدعو، بدون وجوه.
+- img: صورة الخلفية لهذه الجملة. اختر حرفياً كلمة وحدة من هذه القائمة فقط: {words}. نوّع ولا تكرر نفس الكلمة لأكثر من جملتين.
 - hashtags: 3 إلى 5 بالعربي، وآخرها #Shorts.
 - scene لكل جملة واحد من الأنواع التالية، ونوّع ولا تكرر نفس النوع مرتين ورا بعض:
  {{"type":"hook","emoji":"🤔","title":"نص قصير"}}
  {{"type":"icons","items":[{{"emoji":"☕","label":"كلمة"}}]}}   (2-4 عناصر)
- {{"type":"number","value":3,"unit":"وحدة","label":"وصف"}}   (فقط إذا الرقم صحيح ومؤكد)
  {{"type":"compare","left":{{"emoji":"❌","label":"..."}},"right":{{"emoji":"✅","label":"..."}}}}
  {{"type":"list","items":[{{"text":"...","ok":true}}]}}   (2-4 عناصر. ok=false فقط للشي الغلط أو اللي لازم نتجنبه. إذا القائمة أسباب أو نصائح فكلها ok=true)
  {{"type":"steps","items":["...","..."]}}   (2-4)
@@ -81,7 +92,8 @@ def analyze(source, topic):
 def write_script(analysis, topic, duration=45, voice="عراقي رجالي"):
     n = llm.N_BY_DURATION.get(int(duration), 8)
     kind = topic.get("kind") if topic.get("kind") in KIND_RULES else "general"
-    sysmsg = SCRIPT.format(dialect=llm.DIALECT.get(voice, llm.DIALECT["عراقي رجالي"]), n=n, rules=KIND_RULES[kind])
+    sysmsg = SCRIPT.format(dialect=llm.DIALECT.get(voice, llm.DIALECT["عراقي رجالي"]), n=n, rules=KIND_RULES[kind],
+                           words="، ".join(f'"{w}"' for w in PHOTO_WORDS[kind]))
     j, model = _first_json(None, [{"role": "system", "content": sysmsg},
                                   {"role": "user", "content": "التحليل: " + json.dumps(analysis, ensure_ascii=False) + f"\nالموضوع: {topic.get('name', '')}"}], .7)
     # المراجعة الثانية: طبيب أسنان أو مراجع شرعي حسب الموضوع
@@ -96,10 +108,17 @@ def write_script(analysis, topic, duration=45, voice="عراقي رجالي"):
             j = r
     except Exception:  # noqa — المراجعة تحسين، مو شرط
         j["review"] = "ما تمت المراجعة الثانية"
+    # بدون أرقام بالمشاهد (الإحصائيات ممنوعة) وبدون إيموجي داخل نص التعليق الصوتي
+    for ln in j.get("lines") or []:
+        if isinstance(ln, dict):
+            ln["text"] = EMOJI.sub("", str(ln.get("text", ""))).strip()
+            if isinstance(ln.get("scene"), dict) and ln["scene"].get("type") == "number":
+                ln["scene"] = {"type": "fact", "emoji": "💡", "title": ln["scene"].get("label") or ""}
     out = llm._clean(j, n)
-    imgs = [str((ln or {}).get("img") or "") for ln in (j.get("lines") or [])]
-    for ln, q in zip(out["lines"], imgs):
-        ln["img"] = re.sub(r"[^A-Za-z0-9 \-]", "", q)[:60].strip()
+    imgs = [str((ln or {}).get("img") or "").strip().lower() for ln in (j.get("lines") or [])]
+    allowed = PHOTO_WORDS[kind]
+    for i, (ln, q) in enumerate(zip(out["lines"], imgs)):
+        ln["img"] = q if q in allowed else allowed[i % len(allowed)]
     tags = [t if t.startswith("#") else "#" + t for t in (str(x).strip().replace(" ", "_") for x in (j.get("hashtags") or [])) if len(t) > 1][:5]
     if "#Shorts" not in tags:
         tags.append("#Shorts")
@@ -110,39 +129,49 @@ def write_script(analysis, topic, duration=45, voice="عراقي رجالي"):
     return out
 
 
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
+
+
 def _get(url, timeout=30, limit=None):
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
         return r.read(limit) if limit else r.read()
 
 
+# كلمات احتياط تجيب نتائج نظيفة دائماً (جرّبناها)، حتى ما يبقى مشهد بلا صورة
+FALLBACK_PHOTO = {"dental": ["dentist", "toothbrush", "smile"], "religious": ["night sky", "stars", "clouds"],
+                  "general": ["smile", "night sky", "clouds"]}
+
+
 def find_photo(query, dest, used, kind):
-    """صورة حقيقية حرة الاستعمال لمشهد واحد. ترجع بيانات الترخيص أو None."""
+    """صورة حقيقية حرة الاستعمال (CC0 أو ملكية عامة) لمشهد واحد. ترجع بياناتها أو None.
+    نقبل الصورة بس إذا عنوانها أو وسومها فيها كلمة البحث، ومو رسم قديم أو صورة بيها كتابة."""
     if not query:
         return None
-    if kind == "religious":
-        query = re.sub(r"\b(prophet|allah|god|jesus|muhammad)\b", "", query, flags=re.I).strip() or "mosque"
-    params = {"q": query, "license": "cc0,pdm,by", "license_type": "commercial,modification", "page_size": 12, "mature": "false"}
+    params = {"q": query, "license": "cc0,pdm", "source": "stocksnap,rawpixel,wikimedia", "page_size": 20, "mature": "false"}
     try:
         res = json.loads(_get("https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(params))).get("results") or []
     except Exception:
         return None
+    words = [w for w in query.lower().split() if len(w) > 2]
     for x in res:
         url, w, h = x.get("url") or "", x.get("width") or 0, x.get("height") or 0
-        if not url.startswith("https://") or x.get("id") in used or (w and w < 700) or (h and h < 700):
+        meta = ((x.get("title") or "") + " " + " ".join(t.get("name", "") for t in (x.get("tags") or []))).lower()
+        if not url.startswith("https://") or x.get("id") in used or (w and w < 900) or (h and h < 700):
+            continue
+        if not all(wd in meta for wd in words) or BAD_PHOTO.search(meta):
             continue
         try:
             data = _get(url, timeout=40, limit=25 * 1024 * 1024)
             raw = dest + ".src"
             open(raw, "wb").write(data)
-            # قص عمودي 1080×1920 من الوسط مع حدّة خفيفة
+            # قص عمودي من الوسط مع حدّة خفيفة
             r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", raw, "-frames:v", "1", "-vf",
                                 "scale=1188:2112:force_original_aspect_ratio=increase,crop=1188:2112,unsharp=5:5:0.4", "-q:v", "3", dest])
             os.remove(raw)
             if r.returncode or not os.path.exists(dest):
                 continue
             used.add(x.get("id"))
-            lic = (x.get("license") or "").lower()
-            return {"id": x.get("id"), "license": lic, "version": x.get("license_version") or "", "creator": (x.get("creator") or "")[:60],
+            return {"id": x.get("id"), "license": (x.get("license") or "").lower(), "version": x.get("license_version") or "", "creator": (x.get("creator") or "")[:60],
                     "provider": x.get("source") or x.get("provider") or "", "title": (x.get("title") or "")[:80], "page": x.get("foreign_landing_url") or ""}
         except Exception:
             continue
@@ -168,7 +197,12 @@ def produce_trend(job, project, opts, pipeline, tts):
     job.set(stage="photos", pct=8, msg="أجيب صور حقيقية للمشاهد…", title=sc["title"], lines=sc["lines"], review=sc.get("review"))
     used, photos = set(), []
     for i, ln in enumerate(sc["lines"]):
-        p = find_photo(ln.get("img"), os.path.join(job.dir, f"photo_{i}.jpg"), used, topic.get("kind"))
+        dest = os.path.join(job.dir, f"photo_{i}.jpg")
+        p = None
+        for q in [ln.get("img")] + [w for w in FALLBACK_PHOTO.get(topic.get("kind"), FALLBACK_PHOTO["general"]) if w != ln.get("img")]:
+            p = find_photo(q, dest, used, topic.get("kind"))
+            if p:
+                break
         photos.append(p)
         if p:
             ln["photo"] = "file://" + os.path.join(job.dir, f"photo_{i}.jpg")

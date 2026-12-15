@@ -122,7 +122,7 @@ def produce(job, project, opts):
     _run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", concat, "-c", "copy", vo], log)
 
     rp = {"title": project.get("title", ""), "style": project.get("style", "رسوم توضيحية"), "lines": lines,
-          "handle": project.get("handle") or "صُنع بـ دَبْلَة"}
+          "handle": project.get("handle") or "صُنع بـ دَبْلَة", "brand": project.get("brand") or ""}
     bg = project.get("bgFile")
     if bg and os.path.exists(bg):
         rp["bg"] = "file://" + bg
