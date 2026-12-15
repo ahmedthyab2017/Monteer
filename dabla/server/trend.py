@@ -85,6 +85,8 @@ def analyze(source, topic):
     src["description"] = str(src.get("description") or "")[:1200]
     j, _ = _first_json(None, [{"role": "system", "content": ANALYZE},
                               {"role": "user", "content": f"الموضوع: {topic.get('name', '')}\n" + json.dumps(src, ensure_ascii=False)}], .4)
+    if isinstance(j, list):
+        j = next((x for x in j if isinstance(x, dict)), {})
     why = [str(w)[:160] for w in (j.get("why") or []) if str(w).strip()][:4]
     return {k: str(j.get(k) or "")[:300] for k in ("idea", "format", "hook", "angle", "audience")} | {"why": why}
 
@@ -96,26 +98,32 @@ def write_script(analysis, topic, duration=45, voice="عراقي رجالي"):
                            words="، ".join(f'"{w}"' for w in PHOTO_WORDS[kind]))
     j, model = _first_json(None, [{"role": "system", "content": sysmsg},
                                   {"role": "user", "content": "التحليل: " + json.dumps(analysis, ensure_ascii=False) + f"\nالموضوع: {topic.get('name', '')}"}], .7)
+    if isinstance(j, list):  # أحياناً النموذج يرجّع مصفوفة بدل كائن
+        j = next((x for x in j if isinstance(x, dict)), {})
     # المراجعة الثانية: طبيب أسنان أو مراجع شرعي حسب الموضوع
     who = {"dental": "طبي (طبيب أسنان)", "religious": "شرعي معتدل"}.get(kind, "علمي")
     try:
         r, _ = _first_json(None, [{"role": "system", "content": REVIEW.format(who=who, rules=KIND_RULES[kind])},
                                   {"role": "user", "content": json.dumps(j, ensure_ascii=False)}], .2)
+        if isinstance(r, list):
+            r = next((x for x in r if isinstance(x, dict)), {})
+        r["lines"] = [x for x in (r.get("lines") or []) if isinstance(x, dict)]
         if len(r.get("lines") or []) >= max(3, n - 2):
-            for a, b in zip(r["lines"], j.get("lines") or []):  # الصورة من الكاتب إذا المراجع حذفها
+            for a, b in zip(r["lines"], [x for x in (j.get("lines") or []) if isinstance(x, dict)]):  # الصورة من الكاتب إذا المراجع حذفها
                 if not a.get("img") and b.get("img"):
                     a["img"] = b["img"]
             j = r
     except Exception:  # noqa — المراجعة تحسين، مو شرط
         j["review"] = "ما تمت المراجعة الثانية"
     # بدون أرقام بالمشاهد (الإحصائيات ممنوعة) وبدون إيموجي داخل نص التعليق الصوتي
-    for ln in j.get("lines") or []:
-        if isinstance(ln, dict):
+    j["lines"] = [x for x in (j.get("lines") or []) if isinstance(x, dict)]
+    for ln in j["lines"]:
+        if True:
             ln["text"] = EMOJI.sub("", str(ln.get("text", ""))).strip()
             if isinstance(ln.get("scene"), dict) and ln["scene"].get("type") == "number":
                 ln["scene"] = {"type": "fact", "emoji": "💡", "title": ln["scene"].get("label") or ""}
     out = llm._clean(j, n)
-    imgs = [str((ln or {}).get("img") or "").strip().lower() for ln in (j.get("lines") or [])]
+    imgs = [str(ln.get("img") or "").strip().lower() for ln in j["lines"]]
     allowed = PHOTO_WORDS[kind]
     for i, (ln, q) in enumerate(zip(out["lines"], imgs)):
         ln["img"] = q if q in allowed else allowed[i % len(allowed)]
@@ -193,7 +201,13 @@ def produce_trend(job, project, opts, pipeline, tts):
     job.set(stage="analyze", pct=2, msg="أحلل ليش انتشر الفيديو…")
     a = analyze(source, topic)
     job.set(analysis=a, stage="script", pct=5, msg="أكتب سيناريو جديد وأراجعه…")
-    sc = write_script(a, topic, project.get("duration", 45), project.get("voice", "عراقي رجالي"))
+    for attempt in range(3):  # النموذج أحياناً يرجّع شكل غلط، نعيد بدل ما يفشل الفيديو
+        try:
+            sc = write_script(a, topic, project.get("duration", 45), project.get("voice", "عراقي رجالي"))
+            break
+        except Exception:
+            if attempt == 2:
+                raise
     job.set(stage="photos", pct=8, msg="أجيب صور حقيقية للمشاهد…", title=sc["title"], lines=sc["lines"], review=sc.get("review"))
     used, photos = set(), []
     for i, ln in enumerate(sc["lines"]):
