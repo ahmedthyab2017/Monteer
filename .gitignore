@@ -4,3 +4,7 @@ data/
 *.zip
 Dockerfile.test
 _ca.crt
+
+# مخرجات فحص الفيديو ونسخ العمل (لا تُرفع)
+review-out/
+work/
