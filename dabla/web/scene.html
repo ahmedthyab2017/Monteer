@@ -8,6 +8,7 @@ html,body{margin:0;background:#0b0d12;overflow:hidden}
 canvas{display:block;width:100vw;height:100vh;object-fit:contain}
 </style></head><body>
 <canvas id="cv" width="1080" height="1920"></canvas>
+<script src="vendor/gsap.min.js"></script>
 <script>
 const W=1080,H=1920,CV=document.getElementById('cv'),X=CV.getContext('2d');
 const EMO='"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif';
@@ -27,8 +28,11 @@ let ST=STYLES['رسوم توضيحية'];
 
 /* ── أدوات ── */
 const cl=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)),lerp=(a,b,k)=>a+(b-a)*k;
-const eo=k=>1-Math.pow(1-cl(k),3);
-const eb=k=>{k=cl(k);const c1=1.70158*ST.bounce,c3=c1+1;return 1+c3*Math.pow(k-1,3)+c1*Math.pow(k-1,2);};
+/* المنحنيات من GSAP نفسه (power3.out و back.out)، مع بديل يدوي إذا ما تحمّلت المكتبة */
+const G=window.gsap||null;const EO=G?G.parseEase('power3.out'):null;const BACK={};
+const eo=k=>EO?EO(cl(k)):1-Math.pow(1-cl(k),3);
+const eb=k=>{k=cl(k);if(G){const c=+(1.70158*ST.bounce).toFixed(3);return(BACK[c]||(BACK[c]=G.parseEase('back.out('+c+')')))(k);}
+  const c1=1.70158*ST.bounce,c3=c1+1;return 1+c3*Math.pow(k-1,3)+c1*Math.pow(k-1,2);};
 const prog=(t,a,d)=>cl((t-a)/d);
 function rr(x,y,w,h,r){X.beginPath();X.roundRect(x,y,w,h,r);}
 function txt(s,x,y,size,c,weight=900,al='center'){X.font=`${weight} ${size}px T`;X.fillStyle=c;X.textAlign=al;X.textBaseline='middle';X.fillText(s,x,y);}
@@ -127,7 +131,20 @@ function buildTL(pj){const scenes=[];let t=.3;
     scenes.push({i,s,e,words,hot,scene:ln.scene||{type:'fact',emoji:'💡',title:''}});t=e+.35;});
   const voEnd=scenes.length?scenes[scenes.length-1].e+.3:1;return{scenes,voEnd,total:voEnd+OUTRO};}
 
-window.setProject=(pj)=>{PJ=pj;ST=STYLES[pj.style]||STYLES['رسوم توضيحية'];TL=buildTL(pj);window.TOTAL=TL.total;
+/* ── كاميرا المشاهد بخط زمني GSAP متوقف، نحرّكه لكل فريم بـ seek(t) فيبقى الرسم ثابتاً لكل t ──
+   دخول المشهد: ينزل 40px ويكبر من 0.96، وبعد منتصف المشهد الطويل (5 ث فأكثر) لقطة قريبة ثانية،
+   حتى لا تطول اللقطة الواحدة عن 4.5 ث في الريل. الخلفية والشعار والكابشن خارج الكاميرا. */
+let CAM=null,CAMS=[];
+function buildCam(){if(CAM){CAM.kill();CAM=null;}CAMS=TL.scenes.map(()=>({s:.96,y:40}));if(!G)return;
+  try{CAM=G.timeline({paused:true});
+  TL.scenes.forEach((sc,i)=>{const c=CAMS[i];const nxt=TL.scenes[i+1];const end=nxt?nxt.s:TL.voEnd+.2;const d=end-sc.s;
+    CAM.fromTo(c,{s:.96,y:40},{s:1,y:0,duration:.6,ease:'power3.out',immediateRender:false},Math.max(0,sc.s-.3));
+    if(d>=5&&!ST.kinetic){CAM.to(c,{s:1.1,y:-30,duration:.45,ease:'power2.inOut'},sc.s+d*.5);}});
+  CAM.seek(0,false);}catch(e){console.error('cam',e.message);CAM=null;}}
+function camAt(i,t){const c=CAMS[i];if(!c)return;if(CAM)CAM.seek(t,false);else{const k=eo(prog(t,TL.scenes[i].s-.3,.6));c.s=lerp(.96,1,k);c.y=lerp(40,0,k);}
+  X.translate(W/2,CY);X.scale(c.s,c.s);X.translate(-W/2,-CY+c.y);}
+
+window.setProject=(pj)=>{PJ=pj;ST=STYLES[pj.style]||STYLES['رسوم توضيحية'];TL=buildTL(pj);window.TOTAL=TL.total;buildCam();
   if(pj.bg){BG=new Image();BG.src=pj.bg;}else BG=null;
   PH=(pj.lines||[]).map(ln=>{if(!ln.photo)return null;const im=new Image();im.src=ln.photo;return im;});
   const wait=im=>new Promise(r=>{if(!im||im.complete)return r();im.onload=im.onerror=()=>r();});
@@ -137,6 +154,7 @@ window.draw=(t)=>{X.clearRect(0,0,W,H);background(t);if(!TL)return;
   if(t<TL.voEnd+.2){brand(t);TL.scenes.forEach((sc,i)=>{const nxt=TL.scenes[i+1];const end=nxt?nxt.s:TL.voEnd+.2;if(t<sc.s-.3||t>end)return;
       const a=Math.min(eo(prog(t,sc.s-.3,.4)),1-prog(t,end-.3,.3));if(a<=0)return;X.save();X.globalAlpha=a;
       if(ST.photo&&PH[i]){const r=X.createRadialGradient(W/2,CY-40,80,W/2,CY-40,620);r.addColorStop(0,'rgba(0,0,0,.42)');r.addColorStop(1,'rgba(0,0,0,0)');X.fillStyle=r;X.fillRect(0,CY-700,W,1300);}
+      try{camAt(i,t);}catch(e){console.error('cam',i,e.message);}
       try{if(ST.kinetic)kinetic(sc,t);else(R[sc.scene.type]||R.fact)(sc,t,t-sc.s);}catch(e){console.error('scene',i,e.message);}X.restore();});
     caption(t);}
   outro(t);};
